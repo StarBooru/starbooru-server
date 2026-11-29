@@ -1120,7 +1120,7 @@ pub async fn upload(
 ) -> AppResult<Json<Post>> {
     let mut file = None;
     let mut tags = Vec::new();
-    let mut rating = Rating::default();
+    let mut rating = None;
     let mut source = None;
     let mut autotag = None;
     while let Some(field) = form.next_field().await.map_err(multipart_error)? {
@@ -1129,8 +1129,10 @@ pub async fn upload(
             "tags" => tags = parse_tag_list(&field.text().await.map_err(multipart_error)?)?,
             "rating" => {
                 let text = field.text().await.map_err(multipart_error)?;
-                rating = Rating::parse(text.trim())
-                    .ok_or_else(|| AppError::BadRequest(format!("unknown rating `{text}`")))?;
+                rating = Some(
+                    Rating::parse(text.trim())
+                        .ok_or_else(|| AppError::BadRequest(format!("unknown rating `{text}`")))?,
+                );
             }
             "source" => source = clean_source(field.text().await.map_err(multipart_error)?)?,
             "autotag" => {
@@ -1467,7 +1469,7 @@ async fn insert_post(
     user_id: i64,
     info: &Ingested,
     file_size: i64,
-    rating: Rating,
+    rating: Option<Rating>,
     source: Option<String>,
     tags: &[String],
 ) -> AppResult<i64> {
@@ -1478,9 +1480,9 @@ async fn insert_post(
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO posts (sha256, ext, mime, kind, file_size, width, height, duration_ms, \
          has_thumb, rating, source, uploader_id, phash, pcolor, has_sample, file_date, \
-         file_date_scanned, colors, palette, colors_scanned) \
+         file_date_scanned, colors, palette, colors_scanned, rating_unchosen) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, true, \
-                 $17, $18, $19) \
+                 $17, $18, $19, $20) \
          RETURNING id",
     )
     .bind(info.sha256.as_slice())
@@ -1492,7 +1494,7 @@ async fn insert_post(
     .bind(info.height)
     .bind(info.duration_ms)
     .bind(info.has_thumb)
-    .bind(rating.to_db())
+    .bind(rating.unwrap_or_default().to_db())
     .bind(source)
     .bind(user_id)
     .bind(info.print.map(|p| p.hash_db()))
@@ -1502,6 +1504,7 @@ async fn insert_post(
     .bind(palette.cells)
     .bind(palette.colors)
     .bind(info.palette.is_some())
+    .bind(rating.is_none())
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| match AppError::from(e) {
@@ -2052,11 +2055,14 @@ pub async fn update(
         set_tags(&mut tx, id, &tags).await?;
     }
     if let Some(rating) = update.rating {
-        sqlx::query("UPDATE posts SET rating = $2, updated_at = now() WHERE id = $1")
-            .bind(id)
-            .bind(rating.to_db())
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE posts SET rating = $2, rating_unchosen = false, updated_at = now() \
+             WHERE id = $1",
+        )
+        .bind(id)
+        .bind(rating.to_db())
+        .execute(&mut *tx)
+        .await?;
     }
     if let Some(source) = update.source {
         sqlx::query("UPDATE posts SET source = $2, updated_at = now() WHERE id = $1")
@@ -2141,11 +2147,14 @@ pub async fn bulk(
     }
     let live_ids: Vec<i64> = live.iter().map(|(id, _)| *id).collect();
     if let Some(rating) = edit.rating {
-        sqlx::query("UPDATE posts SET rating = $2, updated_at = now() WHERE id = ANY($1)")
-            .bind(&live_ids)
-            .bind(rating.to_db())
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE posts SET rating = $2, rating_unchosen = false, updated_at = now() \
+             WHERE id = ANY($1)",
+        )
+        .bind(&live_ids)
+        .bind(rating.to_db())
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     let updated = live_ids.len() as u64;

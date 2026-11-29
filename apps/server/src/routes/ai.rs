@@ -266,7 +266,7 @@ mod tests {
     use axum::http::{HeaderMap, Method, StatusCode};
     use axum::routing::post;
     use serde_json::{Value, json};
-    use starbooru_core::AiMode;
+    use starbooru_core::{AiMode, Rating};
 
     use crate::testing;
 
@@ -684,6 +684,67 @@ mod tests {
             .await
             .json();
         assert!(!tag_names(&post).contains("brand_new"), "{post}");
+        // No rating was chosen: the AI's goes on the post.
+        assert_eq!(post["rating"], "safe");
+        let tagged = app.get(&format!("/api/v1/posts/{id}"), &admin).await.json();
+        assert_eq!(tagged["rating"], "sensitive", "{tagged}");
+        // A rating the uploader chose stays.
+        let r = app
+            .upload(&admin, &testing::png(9, 8, 18), &[("rating", "safe")])
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+        let post = wait_tagged(&app, &admin, r.json()["id"].as_i64().unwrap()).await;
+        assert_eq!(post["rating"], "safe");
+        app.finish().await;
+    }
+
+    /// The AI rates a post only while nobody has chosen its rating, and its
+    /// tags can raise the model's rating.
+    #[tokio::test]
+    async fn the_ai_rates_only_what_nobody_rated() {
+        let Some(app) = testing::app().await else {
+            return;
+        };
+        let admin = app.register("admin").await;
+        let suggest = |rating, tags: &[&str]| starbooru_core::ai::ParsedSuggestions {
+            tags: tags.iter().map(|t| ((*t).to_owned(), None)).collect(),
+            rating,
+            figures: Vec::new(),
+        };
+        let rating = |id: i64| {
+            let path = format!("/api/v1/posts/{id}");
+            let app = &app;
+            let admin = &admin;
+            async move { app.get(&path, admin).await.json()["rating"].clone() }
+        };
+        // A model that rates, raised by the tags it gave.
+        let a = app.upload_png(&admin, 40, "").await;
+        let parsed = suggest(Some(Rating::Sensitive), &["1girl", "nipples"]);
+        crate::ai::add_tags(&app.state, a, &parsed).await.unwrap();
+        assert_eq!(rating(a).await, "questionable");
+        // Once rated it stays, even when asked again.
+        let again = suggest(Some(Rating::Safe), &["1girl"]);
+        crate::ai::add_tags(&app.state, a, &again).await.unwrap();
+        assert_eq!(rating(a).await, "questionable");
+        // A model with no rating of its own: the tags alone.
+        let b = app.upload_png(&admin, 41, "").await;
+        let parsed = suggest(None, &["1boy", "penis"]);
+        crate::ai::add_tags(&app.state, b, &parsed).await.unwrap();
+        assert_eq!(rating(b).await, "explicit");
+        // Chosen by hand before the AI answered: it stays.
+        let c = app.upload_png(&admin, 42, "").await;
+        let r = app
+            .call(
+                Method::PATCH,
+                &format!("/api/v1/posts/{c}"),
+                Some(&admin),
+                Some(json!({ "rating": "safe" })),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+        let parsed = suggest(Some(Rating::Explicit), &["sex"]);
+        crate::ai::add_tags(&app.state, c, &parsed).await.unwrap();
+        assert_eq!(rating(c).await, "safe");
         app.finish().await;
     }
 
@@ -879,7 +940,7 @@ PERSON2='{"face":{"x":100,"y":100,"w":200,"h":300},"score":0.8,"face_tags":[{"na
         // Nothing runs, or downloads, until it's turned on.
         assert_eq!(tool_of(&status, "tagging")["state"], "off");
         assert_eq!(
-            model_of(tool_of(&status, "tagging"), "tresnet-320")["installed"],
+            model_of(tool_of(&status, "tagging"), "tresnet-640")["installed"],
             false
         );
 
@@ -892,7 +953,7 @@ PERSON2='{"face":{"x":100,"y":100,"w":200,"h":300},"score":0.8,"face_tags":[{"na
         // Only one model is there: it answers while the preset's downloads.
         crate::local_ai::mark_all_installed(
             ai,
-            starbooru_core::ai_catalog::model("tresnet-320").unwrap(),
+            starbooru_core::ai_catalog::model("tresnet-640").unwrap(),
         );
         let r = app
             .call(
@@ -905,8 +966,7 @@ PERSON2='{"face":{"x":100,"y":100,"w":200,"h":300},"score":0.8,"face_tags":[{"na
         assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
         let tool = tool_of(&r.json(), "tagging").clone();
         assert_eq!(tool["state"], "installing");
-        // Both sizes of this model are the same file: the better one answers.
-        assert_eq!(tool["active"], "tresnet-448");
+        assert_eq!(tool["active"], "tresnet-640");
         let status = app.get("/api/v1/ai", &admin).await.json();
         assert_eq!(status["tagging"], true);
         assert_eq!(status["translation"], false);
@@ -926,12 +986,12 @@ PERSON2='{"face":{"x":100,"y":100,"w":200,"h":300},"score":0.8,"face_tags":[{"na
                 Method::PUT,
                 tagging,
                 Some(&admin),
-                Some(local("fast", "tresnet-320")),
+                Some(local("fast", "tresnet-640")),
             )
             .await;
         let tool = tool_of(&r.json(), "tagging").clone();
         assert_eq!(tool["state"], "ready");
-        assert_eq!(tool["active"], "tresnet-320");
+        assert_eq!(tool["active"], "tresnet-640");
 
         // Installing shows up as progress. A model of another tool is refused
         // as a pick, and an unknown one can't be installed.
@@ -969,7 +1029,7 @@ PERSON2='{"face":{"x":100,"y":100,"w":200,"h":300},"score":0.8,"face_tags":[{"na
         assert_eq!(m2m["progress"], Value::Null);
 
         // A model in use stays. Once it isn't, it goes, with its files.
-        let tresnet = "/api/v1/admin/ai/models/tresnet-320";
+        let tresnet = "/api/v1/admin/ai/models/tresnet-640";
         let r = app.call(Method::DELETE, tresnet, Some(&admin), None).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.json());
         let r = app
@@ -984,7 +1044,7 @@ PERSON2='{"face":{"x":100,"y":100,"w":200,"h":300},"score":0.8,"face_tags":[{"na
         let r = app.call(Method::DELETE, tresnet, Some(&admin), None).await;
         assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
         let tool = tool_of(&r.json(), "tagging").clone();
-        assert_eq!(model_of(&tool, "tresnet-320")["installed"], false);
+        assert_eq!(model_of(&tool, "tresnet-640")["installed"], false);
         let r = app.call(Method::POST, &path, Some(&admin), None).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST);
 
@@ -1011,13 +1071,13 @@ PERSON2='{"face":{"x":100,"y":100,"w":200,"h":300},"score":0.8,"face_tags":[{"na
         let ai = &app.state.local_ai;
         let models = app.state.config.data_dir.join("ai/models");
         std::fs::create_dir_all(&models).unwrap();
-        let model = starbooru_core::ai_catalog::model("tresnet-320").unwrap();
+        let model = starbooru_core::ai_catalog::model("tresnet-640").unwrap();
         crate::local_ai::mark_all_installed(ai, model);
         std::fs::write(models.join("damaged"), b"").unwrap();
         let admin = app.register("admin").await;
         let id = app.upload_png(&admin, 9, "").await;
         crate::local_ai::sweep(&app.state, false).await;
-        let setup = json!({ "mode": "local", "preset": "fast", "model": "tresnet-320" });
+        let setup = json!({ "mode": "local", "preset": "fast", "model": "tresnet-640" });
         let r = app
             .call(
                 Method::PUT,

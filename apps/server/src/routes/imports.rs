@@ -47,7 +47,7 @@ struct Row {
     url: String,
     source: Option<String>,
     tags: Vec<String>,
-    rating: i16,
+    rating: Option<i16>,
     state: String,
     post_id: Option<i64>,
     error: Option<String>,
@@ -62,7 +62,7 @@ impl From<Row> for ImportJob {
             url: r.url,
             source: r.source,
             tags: r.tags,
-            rating: Rating::from_db(r.rating).unwrap_or_default(),
+            rating: r.rating.and_then(Rating::from_db),
             state: JobState::parse(&r.state).unwrap_or(JobState::Failed),
             post_id: r.post_id,
             error: r.error,
@@ -131,7 +131,7 @@ pub async fn create(
         .bind(url)
         .bind(source)
         .bind(tags)
-        .bind(rating.to_db())
+        .bind(rating.map(Rating::to_db))
         .bind(autotag)
         .fetch_one(&mut *tx)
         .await?;
@@ -299,7 +299,7 @@ pub(crate) async fn run_next(state: &AppState) -> AppResult<bool> {
         url: String,
         source: Option<String>,
         tags: Vec<String>,
-        rating: i16,
+        rating: Option<i16>,
         autotag: Option<bool>,
         attempts: i16,
         active: bool,
@@ -322,7 +322,7 @@ pub(crate) async fn run_next(state: &AppState) -> AppResult<bool> {
         let req = ImportRequest {
             url: job.url,
             tags: job.tags,
-            rating: Rating::from_db(job.rating).unwrap_or_default(),
+            rating: job.rating.and_then(Rating::from_db),
             source: job.source,
             autotag: job.autotag,
         };

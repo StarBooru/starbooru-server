@@ -30,7 +30,8 @@ const SWEEP_EVERY: Duration = Duration::from_secs(600);
 #[derive(Debug, Clone, Default)]
 pub struct PostFields {
     pub tags: Vec<String>,
-    pub rating: Rating,
+    /// `None` when nobody chose one: the AI rates the post when it tags it.
+    pub rating: Option<Rating>,
     pub source: Option<String>,
     /// Whether AI tags the post. `None` leaves it to the server's setting.
     pub autotag: Option<bool>,

@@ -1188,12 +1188,12 @@ mod tests {
         };
         mark_all_installed(&ai, model("comics-opus"));
         mark_all_installed(&ai, model("comics-m2m"));
-        mark_all_installed(&ai, model("tresnet-320"));
+        mark_all_installed(&ai, model("tresnet-640"));
         // The reader and the translators are needed by more models.
         assert_eq!(ids(model("comics-opus"), &[]), vec!["det-small"]);
         assert_eq!(ids(model("comics-m2m"), &[]), vec!["det-large"]);
-        // Both sizes of TResNet are the same files.
-        assert_eq!(ids(model("tresnet-448"), &[]), vec!["tresnet"]);
+        // A model of its own goes with its files.
+        assert_eq!(ids(model("tresnet-640"), &[]), vec!["tresnet"]);
         // A translator goes only if the tool's model is what's asked to go.
         assert_eq!(ids(model("m2m"), &[]), vec!["m2m"]);
         // What's in use stays, whatever the others need.

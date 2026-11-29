@@ -294,7 +294,14 @@ pub async fn suggest(
     match route {
         Route::Api(provider) => {
             let answer = chat(provider, TAG_PROMPT, Some(&jpeg)).await?;
-            Ok(parse_suggestions(&answer))
+            let parsed = parse_suggestions(&answer);
+            if parsed.tags.is_empty() && parsed.figures.is_empty() {
+                // Hosted models often decline adult pictures.
+                return Err(AppError::Upstream(
+                    "the AI gave no tags for this picture; it may have declined it".into(),
+                ));
+            }
+            Ok(parsed)
         }
         Route::Local(active) => local_ai::tag(state, active, &jpeg).await,
     }
@@ -437,9 +444,9 @@ pub async fn add_figures(state: &AppState, post_id: i64, figures: Vec<Figure>) -
 
 /// Adds suggested tags to a post through the normal tag path. New tags get
 /// the category the model gave, or general. The suggested figures are
-/// saved when the post has none yet.
+/// saved when the post has none yet, and the rating when nobody chose one.
 pub async fn add_tags(state: &AppState, post_id: i64, parsed: &ParsedSuggestions) -> AppResult<()> {
-    if parsed.tags.is_empty() && parsed.figures.is_empty() {
+    if parsed.tags.is_empty() && parsed.figures.is_empty() && parsed.rating.is_none() {
         return Ok(());
     }
     let mut tx = state.db.begin().await?;
@@ -470,6 +477,19 @@ pub async fn add_tags(state: &AppState, post_id: i64, parsed: &ParsedSuggestions
     }
     let names = normalize_tags(names.iter().map(String::as_str))?;
     crate::routes::set_post_tags(&mut tx, post_id, &names).await?;
+    // Only a rating nobody chose: the uploader's, or one set since, stays.
+    if let Some(rating) =
+        starbooru_core::rate::ai_rating(parsed.rating, names.iter().map(String::as_str))
+    {
+        sqlx::query(
+            "UPDATE posts SET rating = $2, rating_unchosen = false, updated_at = now() \
+             WHERE id = $1 AND rating_unchosen",
+        )
+        .bind(post_id)
+        .bind(rating.to_db())
+        .execute(&mut *tx)
+        .await?;
+    }
     let saved = save_new_figures(&mut tx, post_id, names.len(), &parsed.figures).await?;
     tx.commit().await?;
     if let Some(saved) = saved {

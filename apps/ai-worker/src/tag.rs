@@ -15,7 +15,8 @@ use crate::runtime::Runtime;
 /// What the WD taggers were trained on.
 const WD_SIZE: u32 = 448;
 const WD_CHARACTER_THRESHOLD: f32 = 0.85;
-const ML_DANBOORU_THRESHOLD: f32 = 0.5;
+/// What its author and deepghs use: at 0.5 it gave about 40 tags a picture.
+const ML_DANBOORU_THRESHOLD: f32 = 0.7;
 const RGB: [usize; 3] = [0, 1, 2];
 const BGR: [usize; 3] = [2, 1, 0];
 /// What JoyTag was trained on (the CLIP values).

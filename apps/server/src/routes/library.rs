@@ -918,7 +918,7 @@ async fn store_item(
         Bytes::from(bytes),
         &PostFields {
             tags: item.tags.clone(),
-            rating: item.rating.unwrap_or(unrated),
+            rating: Some(item.rating.unwrap_or(unrated)),
             source: item.source.clone(),
             autotag: None,
         },

@@ -100,7 +100,7 @@ pub async fn edit(
         Bytes::from(bytes),
         &PostFields {
             tags: post.tags.clone(),
-            rating: post.rating,
+            rating: Some(post.rating),
             source: post.source.clone(),
             autotag: None,
         },

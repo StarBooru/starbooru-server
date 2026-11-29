@@ -30,6 +30,7 @@ pub mod people;
 pub mod people_ai;
 pub mod profile;
 pub mod query;
+pub mod rate;
 pub mod remote;
 pub mod saved;
 pub mod share;

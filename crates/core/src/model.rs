@@ -395,8 +395,10 @@ pub struct ImportRequest {
     pub url: String,
     #[serde(default)]
     pub tags: Vec<String>,
-    #[serde(default)]
-    pub rating: Rating,
+    /// `None` when nobody chose one: the AI rates the post when it tags it,
+    /// else it is safe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<Rating>,
     /// Defaults to `url`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
@@ -418,8 +420,9 @@ pub struct UploadStart {
     pub size: u64,
     #[serde(default)]
     pub tags: Vec<String>,
-    #[serde(default)]
-    pub rating: Rating,
+    /// As in [`ImportRequest`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<Rating>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// Whether AI tags the new post. `None` leaves it to the server's setting.
@@ -510,7 +513,9 @@ pub struct ImportJob {
     pub url: String,
     pub source: Option<String>,
     pub tags: Vec<String>,
-    pub rating: Rating,
+    /// `None` when nobody chose one, as in [`ImportRequest`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<Rating>,
     pub state: JobState,
     pub post_id: Option<i64>,
     /// Why it failed, for people.

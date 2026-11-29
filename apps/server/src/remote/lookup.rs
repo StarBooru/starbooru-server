@@ -232,7 +232,7 @@ fn merged(own: &[String], more: Vec<String>) -> Vec<String> {
 fn filled(req: &ImportRequest, post: RemotePost) -> ImportRequest {
     ImportRequest {
         tags: merged(&req.tags, post.import_tags()),
-        rating: post.rating,
+        rating: Some(post.rating),
         source: Some(post.page_url),
         url: post.file_url,
         autotag: req.autotag,
@@ -290,7 +290,7 @@ pub async fn fetch(
     let page_url = req.url.clone();
     let req = ImportRequest {
         tags: merged(&req.tags, page.groups.import_tags(&page.tags)),
-        rating: page.rating.unwrap_or(req.rating),
+        rating: page.rating.or(req.rating),
         source: Some(req.source.unwrap_or_else(|| page_url.clone())),
         url: file_url,
         autotag: req.autotag,
@@ -360,7 +360,7 @@ mod tests {
         ImportRequest {
             url: url.into(),
             tags: vec!["mine".into(), "sky".into()],
-            rating: Rating::Explicit,
+            rating: Some(Rating::Explicit),
             source: source.map(str::to_owned),
             autotag: None,
         }
@@ -454,7 +454,7 @@ mod tests {
         assert_eq!(got.url, format!("{site}/images/a.png"));
         // The API doesn't say which tag is the artist.
         assert_eq!(got.tags, ["mine", "sky", "some_one", "sea"]);
-        assert_eq!(got.rating, Rating::Questionable);
+        assert_eq!(got.rating, Some(Rating::Questionable));
         assert_eq!(got.source.as_deref(), Some(page.as_str()));
     }
 
@@ -480,7 +480,7 @@ mod tests {
         assert_eq!(bytes, crate::testing::png(16, 12, 3));
         assert_eq!(got.url, format!("{site}/images/a.png"));
         assert_eq!(got.tags, ["mine", "sky", "artist:some_one", "sea"]);
-        assert_eq!(got.rating, Rating::Sensitive);
+        assert_eq!(got.rating, Some(Rating::Sensitive));
         assert_eq!(got.source.as_deref(), Some(page.as_str()));
 
         // A page with no picture says so, and says why when the site refused.
@@ -526,7 +526,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             (got.url.as_str(), got.rating),
-            (file.as_str(), Rating::Explicit)
+            (file.as_str(), Some(Rating::Explicit))
         );
         assert_eq!(got.tags, ["mine", "sky"]);
         assert_eq!(got.source, None);
@@ -545,7 +545,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(got.source.as_deref(), Some(page.as_str()));
-        assert_eq!(got.rating, Rating::Explicit);
+        assert_eq!(got.rating, Some(Rating::Explicit));
         let error = fetch(&fetcher, &pace, &none, req(&file, None), 8, UNWATCHED)
             .await
             .unwrap_err();
@@ -586,7 +586,7 @@ mod tests {
         let picked = ImportRequest {
             url: format!("{site}/images/a.png"),
             tags: vec!["mine".into(), "character:sea".into(), "some_one".into()],
-            rating: Rating::Safe,
+            rating: Some(Rating::Safe),
             source: Some(page.clone()),
             autotag: None,
         };
@@ -596,7 +596,7 @@ mod tests {
         assert_eq!(got.tags, ["mine", "character:sea", "artist:some_one"]);
         assert_eq!(
             (got.rating, got.source.as_deref()),
-            (Rating::Safe, Some(page.as_str()))
+            (Some(Rating::Safe), Some(page.as_str()))
         );
         // Without one, or from a site of another kind, nothing is asked.
         let (_, got) = fetch(&fetcher, &pace, &none, picked.clone(), 1 << 20, UNWATCHED)

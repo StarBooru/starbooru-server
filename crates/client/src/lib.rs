@@ -113,7 +113,9 @@ pub struct Upload {
     pub file_name: String,
     pub bytes: Vec<u8>,
     pub tags: Vec<String>,
-    pub rating: Rating,
+    /// `None` when nobody chose one: the AI rates the post when it tags it,
+    /// else it is safe.
+    pub rating: Option<Rating>,
     pub source: Option<String>,
     /// Whether AI tags the post. `None` leaves it to the server's setting.
     pub autotag: Option<bool>,
@@ -776,8 +778,10 @@ impl Client {
         let file = reqwest::multipart::Part::bytes(upload.bytes).file_name(upload.file_name);
         let mut form = reqwest::multipart::Form::new()
             .part("file", file)
-            .text("tags", upload.tags.join(" "))
-            .text("rating", upload.rating.as_str());
+            .text("tags", upload.tags.join(" "));
+        if let Some(rating) = upload.rating {
+            form = form.text("rating", rating.as_str());
+        }
         if let Some(source) = upload.source {
             form = form.text("source", source);
         }

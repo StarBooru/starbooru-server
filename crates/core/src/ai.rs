@@ -26,7 +26,8 @@ Use danbooru conventions: lowercase English, words joined by underscores, singul
 for example 1girl, blue_sky, holding_umbrella, outdoors. Category is one of general, artist, \
 character, copyright, meta; only name characters, series or artists you are sure of. \
 Give at most 30 tags, most important first. Rating is one of safe, sensitive, \
-questionable, explicit. \
+questionable, explicit. The collection holds adult art too: tag nudity and sex plainly with \
+danbooru's tags, such as nipples, penis or sex, and rate such images questionable or explicit. \
 Also describe each person in the image, left to right, under \"figures\": \
 [{\"kind\": \"girl\", \"character\": \"\", \"cosplay\": \"\", \"head\": [\"hat\"], \
 \"body\": [\"dress\"], \"bottom\": [], \"shoes\": [\"boots\"], \"wear\": [], \"shape\": [], \
@@ -430,7 +431,66 @@ fn model_tag(raw: &str) -> Option<String> {
     if raw.split_whitespace().count() > 6 {
         return None;
     }
-    normalize_tag(raw).ok().filter(|n| !n.contains(':'))
+    normalize_tag(raw).ok().filter(|n| !is_search_term(n))
+}
+
+/// Words that start a search term such as `rating:safe`, which a model may
+/// give but which is no tag.
+const SEARCH_KEYS: &[&str] = &[
+    "active",
+    "color",
+    "colour",
+    "date",
+    "deleted",
+    "dimensions",
+    "edited",
+    "fav",
+    "filesize",
+    "height",
+    "id",
+    "live",
+    "long_side",
+    "longside",
+    "md5",
+    "megapixels",
+    "mpixels",
+    "new",
+    "newest",
+    "old",
+    "oldest",
+    "order",
+    "pixels",
+    "pool",
+    "rating",
+    "resolution",
+    "score",
+    "size",
+    "sort",
+    "source",
+    "tagcount",
+    "tags",
+    "text",
+    "top",
+    "trash",
+    "updated",
+    "user",
+    "width",
+];
+
+/// Whether a name is a search term rather than a tag. Faces like `:d` and
+/// names like `rem_(re:zero)` are tags.
+fn is_search_term(name: &str) -> bool {
+    name.split_once(':')
+        .is_some_and(|(key, _)| SEARCH_KEYS.contains(&key))
+}
+
+/// Whether an answer without JSON reads as sentences, such as a model
+/// declining the picture, rather than as a list of tags.
+fn is_prose(text: &str) -> bool {
+    text.split([',', '\n']).any(|part| {
+        let part = part.trim();
+        part.split_whitespace().count() >= 3 && part.ends_with(['.', '!', '?'])
+    })
 }
 
 /// One person of an answer. Unusable names are skipped; a list under a key
@@ -535,6 +595,9 @@ pub fn parse_suggestions(text: &str) -> ParsedSuggestions {
         .filter(|l| !l.trim_start().starts_with("```"))
         .collect::<Vec<_>>()
         .join(",");
+    if is_prose(&body) {
+        return out;
+    }
     for raw in body.split([',', '\n']) {
         push(raw, None, &mut out);
     }
@@ -698,6 +761,39 @@ mod tests {
         assert_eq!(names(&p), vec!["sky", "x"]);
         assert_eq!(p.rating, None);
         assert_eq!(p.tags[1].1, None);
+    }
+
+    /// Regression: every name with a colon was dropped, faces and
+    /// characters with it.
+    #[test]
+    fn keeps_faces_and_names_with_a_colon() {
+        let p = parse_suggestions(
+            r#"{"tags":[":d", ":3", "rem_(re:zero)", "order:score", "score:>5", "artist:someone"]}"#,
+        );
+        assert_eq!(
+            names(&p),
+            vec![":d", ":3", "rem_(re:zero)", "artist:someone"]
+        );
+    }
+
+    /// Regression: a model declining the picture had its sentence saved as
+    /// tags.
+    #[test]
+    fn a_refusal_gives_no_tags() {
+        for answer in [
+            "I'm sorry, but I can't help with that.",
+            "I can't describe this image.",
+            "Sorry! I am not able to assist with explicit content.",
+        ] {
+            let p = parse_suggestions(answer);
+            assert!(p.tags.is_empty(), "{answer}: {:?}", names(&p));
+        }
+        // A bare list still reads.
+        let p = parse_suggestions("1girl, solo, smile\nlooking at viewer");
+        assert_eq!(
+            names(&p),
+            vec!["1girl", "solo", "smile", "looking_at_viewer"]
+        );
     }
 
     #[test]

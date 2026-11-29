@@ -36,7 +36,8 @@ pub struct FileUpload {
     pub file_name: String,
     pub size: u64,
     pub tags: Vec<String>,
-    pub rating: Rating,
+    /// As in [`crate::Upload`].
+    pub rating: Option<Rating>,
     pub source: Option<String>,
     /// Whether AI tags the post. `None` leaves it to the server's setting.
     pub autotag: Option<bool>,
@@ -321,7 +322,7 @@ mod tests {
             file_name: "a.mp4".into(),
             size,
             tags: vec!["cat".into()],
-            rating: Rating::default(),
+            rating: None,
             source: None,
             autotag: Some(false),
         }

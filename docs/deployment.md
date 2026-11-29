@@ -161,7 +161,7 @@ Under *Models* you can install, uninstall or use any model that fits in memory; 
 
 | Tool | Model | Download | 2 cores | Radeon RX 9060 XT | Memory | License |
 |---|---|---|---|---|---|---|
-| Tags | ML-Danbooru TResNet (320 and 448 px) | 236 MB | 0.2 and 0.3 s | 0.03 and 0.05 s | 0.5 GB | MIT |
+| Tags | ML-Danbooru TResNet (640 px) | 236 MB | 0.7 s | 0.09 s | 0.7 GB | MIT |
 | Tags | JoyTag, also for photographs | 366 MB | 0.9 s | 0.07 s | 0.8 GB | Apache-2.0 |
 | Tags | ML-Danbooru CAFormer | 287 MB | 1.1 s | 0.2 s | 0.9 GB | MIT |
 | Tags | WD ViT v3 | 378 MB | 0.8 s | 0.07 s | 0.8 GB | Apache-2.0 |

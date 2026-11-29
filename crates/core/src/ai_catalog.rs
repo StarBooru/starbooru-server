@@ -292,45 +292,31 @@ const OPUS_BASE: &[&str] = &["opus-ja-en", "opus-zh-en", "opus-ko-en"];
 const TRESNET_FILE: &str = "TResnet-D-FLq_ema_6-30000.onnx";
 
 pub const MODELS: &[CatalogModel] = &[
+    // Its author runs it at 640 px: at 320 and 448 it took most single
+    // characters for groups.
     CatalogModel {
-        id: "tresnet-320",
-        name: "ML-Danbooru TResNet (320 px)",
+        id: "tresnet-640",
+        name: "ML-Danbooru TResNet",
         tool: AiTool::Tagging,
         rank: 1,
         high_accuracy: false,
         engine: Engine::MlDanbooru {
-            size: 320,
+            size: 640,
             file: TRESNET_FILE,
         },
         components: &["tresnet"],
         kernel: Kernel::Float,
-        cpu_ms: 174,
-        gpu_ms: 33,
-        ram_mb: 504,
-        license: "MIT",
-    },
-    CatalogModel {
-        id: "tresnet-448",
-        name: "ML-Danbooru TResNet (448 px)",
-        tool: AiTool::Tagging,
-        rank: 2,
-        high_accuracy: false,
-        engine: Engine::MlDanbooru {
-            size: 448,
-            file: TRESNET_FILE,
-        },
-        components: &["tresnet"],
-        kernel: Kernel::Float,
-        cpu_ms: 338,
-        gpu_ms: 45,
-        ram_mb: 547,
+        cpu_ms: 712,
+        // The 448 px time scaled by the pixels: no card to measure it here.
+        gpu_ms: 92,
+        ram_mb: 657,
         license: "MIT",
     },
     CatalogModel {
         id: "joytag",
         name: "JoyTag (also photographs)",
         tool: AiTool::Tagging,
-        rank: 3,
+        rank: 2,
         high_accuracy: false,
         engine: Engine::JoyTag { threshold: 0.4 },
         components: &["joytag"],
@@ -973,7 +959,7 @@ mod tests {
         assert!(slow.best_within(AiTool::Tagging, 30_000).is_some());
         assert_eq!(slow.pick(AiTool::Tagging, AiPreset::Accurate), None);
         // It can't be reached by a model that doesn't fit, either.
-        let small = machine(1.0, 2100);
+        let small = machine(1.0, 2200);
         assert_eq!(small.pick(AiTool::Tagging, AiPreset::Accurate), None);
         assert!(small.pick(AiTool::Tagging, AiPreset::Balanced).is_some());
     }
@@ -991,12 +977,17 @@ mod tests {
 
     #[test]
     fn memory_limits_the_choice() {
-        let small = machine(1.0, 2100);
+        let small = machine(1.0, 2200);
         assert_eq!(
             small
                 .pick(AiTool::Tagging, AiPreset::Balanced)
                 .map(|m| m.id),
-            Some("tresnet-448")
+            Some("tresnet-640")
+        );
+        // Under that, no tagger fits.
+        assert_eq!(
+            machine(1.0, 2100).pick(AiTool::Tagging, AiPreset::Balanced),
+            None
         );
         assert_eq!(small.pick(AiTool::Translation, AiPreset::Balanced), None);
         // An unknown amount doesn't block anything.

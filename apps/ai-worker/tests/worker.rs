@@ -123,7 +123,7 @@ fn broken_models_and_pictures_are_errors() {
         WorkerReply::Hello { .. }
     ));
     let tag = |jpeg: String| WorkerRequest::Tag {
-        model: "tresnet-320".into(),
+        model: "tresnet-640".into(),
         gpu: false,
         jpeg,
     };
