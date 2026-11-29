@@ -513,9 +513,9 @@ pub struct ImportJob {
     pub url: String,
     pub source: Option<String>,
     pub tags: Vec<String>,
-    /// `None` when nobody chose one, as in [`ImportRequest`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rating: Option<Rating>,
+    /// Safe when nobody chose one: the AI rates the post when it tags it.
+    /// Always there, as apps before 0.7.2 need it.
+    pub rating: Rating,
     pub state: JobState,
     pub post_id: Option<i64>,
     /// Why it failed, for people.

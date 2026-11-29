@@ -62,7 +62,7 @@ impl From<Row> for ImportJob {
             url: r.url,
             source: r.source,
             tags: r.tags,
-            rating: r.rating.and_then(Rating::from_db),
+            rating: r.rating.and_then(Rating::from_db).unwrap_or_default(),
             state: JobState::parse(&r.state).unwrap_or(JobState::Failed),
             post_id: r.post_id,
             error: r.error,
