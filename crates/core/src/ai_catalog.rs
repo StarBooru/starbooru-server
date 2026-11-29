@@ -195,6 +195,18 @@ pub enum Engine {
     JoyTag {
         threshold: f32,
     },
+    /// Haruka: picture fitted on a white square, with characters and series
+    /// up to 2026.
+    Haruka,
+    /// Hydra, trained on e621: furry, Pokémon and cartoon art. Its tags in
+    /// Danbooru's names where they differ ([`crate::e621`]).
+    Hydra,
+    /// A Danbooru tagger (`danbooru`, its model's id) with Hydra, which
+    /// settles who is in the picture by the body and adds species and
+    /// characters ([`crate::e621::merge`]).
+    WithHydra {
+        danbooru: &'static str,
+    },
     /// Language pairs, through English when there's no direct one.
     Opus,
     M2m,
@@ -258,6 +270,8 @@ pub const COMPONENTS: &[Component] = &[
     part("wd-vit-large", AiTool::Tagging, files::WD_VIT_LARGE),
     part("danbooru-v1", AiTool::Tagging, files::DANBOORU_V1),
     part("wd-eva02", AiTool::Tagging, files::WD_EVA02),
+    part("haruka", AiTool::Tagging, files::HARUKA),
+    part("hydra", AiTool::Tagging, files::HYDRA),
     part("m2m", AiTool::Translation, files::M2M),
     part("madlad", AiTool::Translation, files::MADLAD),
     part("gemma", AiTool::Translation, files::GEMMA),
@@ -291,14 +305,41 @@ const OPUS_BASE: &[&str] = &["opus-ja-en", "opus-zh-en", "opus-ko-en"];
 
 const TRESNET_FILE: &str = "TResnet-D-FLq_ema_6-30000.onnx";
 
+// Measured on two cores of the 5900X by the worker. No graphics card was at
+// hand: the times there are the processor's divided as WD EVA02's are.
+const HYDRA_CPU_MS: u32 = 14257;
+const HYDRA_GPU_MS: u32 = 1485;
+const HYDRA_RAM_MB: u32 = 3074;
+const HARUKA_CPU_MS: u32 = 1179;
+const HARUKA_GPU_MS: u32 = 123;
+const HARUKA_RAM_MB: u32 = 1446;
+const PAIR_CPU_MS: u32 = 18271;
+const PAIR_GPU_MS: u32 = 1873;
+const PAIR_RAM_MB: u32 = 4851;
+
 pub const MODELS: &[CatalogModel] = &[
+    // e621's tags: the presets leave it to collections that ask for it.
+    CatalogModel {
+        id: "hydra",
+        name: "Hydra 3.5 (e621: furry, Pokémon, cartoons)",
+        tool: AiTool::Tagging,
+        rank: 1,
+        high_accuracy: false,
+        engine: Engine::Hydra,
+        components: &["hydra"],
+        kernel: Kernel::Float,
+        cpu_ms: HYDRA_CPU_MS,
+        gpu_ms: HYDRA_GPU_MS,
+        ram_mb: HYDRA_RAM_MB,
+        license: "Apache-2.0",
+    },
     // Its author runs it at 640 px: at 320 and 448 it took most single
     // characters for groups.
     CatalogModel {
         id: "tresnet-640",
         name: "ML-Danbooru TResNet",
         tool: AiTool::Tagging,
-        rank: 1,
+        rank: 2,
         high_accuracy: false,
         engine: Engine::MlDanbooru {
             size: 640,
@@ -316,7 +357,7 @@ pub const MODELS: &[CatalogModel] = &[
         id: "joytag",
         name: "JoyTag (also photographs)",
         tool: AiTool::Tagging,
-        rank: 2,
+        rank: 3,
         high_accuracy: false,
         engine: Engine::JoyTag { threshold: 0.4 },
         components: &["joytag"],
@@ -326,11 +367,28 @@ pub const MODELS: &[CatalogModel] = &[
         ram_mb: 755,
         license: "Apache-2.0",
     },
+    // Its own benchmark only, for now; its artist and year tags are left
+    // out, and characters and series need more certainty than its author
+    // asks, as it named many that weren't there.
+    CatalogModel {
+        id: "haruka",
+        name: "Haruka (characters and series to 2026)",
+        tool: AiTool::Tagging,
+        rank: 4,
+        high_accuracy: false,
+        engine: Engine::Haruka,
+        components: &["haruka"],
+        kernel: Kernel::Float,
+        cpu_ms: HARUKA_CPU_MS,
+        gpu_ms: HARUKA_GPU_MS,
+        ram_mb: HARUKA_RAM_MB,
+        license: "Apache-2.0",
+    },
     CatalogModel {
         id: "ml-caformer",
         name: "ML-Danbooru CAFormer",
         tool: AiTool::Tagging,
-        rank: 4,
+        rank: 5,
         high_accuracy: false,
         engine: Engine::MlDanbooru {
             size: 448,
@@ -347,7 +405,7 @@ pub const MODELS: &[CatalogModel] = &[
         id: "wd-vit",
         name: "WD ViT v3",
         tool: AiTool::Tagging,
-        rank: 5,
+        rank: 6,
         high_accuracy: false,
         engine: Engine::Wd { threshold: 0.35 },
         components: &["wd-vit"],
@@ -361,7 +419,7 @@ pub const MODELS: &[CatalogModel] = &[
         id: "wd-convnext",
         name: "WD ConvNext v3",
         tool: AiTool::Tagging,
-        rank: 6,
+        rank: 7,
         high_accuracy: false,
         engine: Engine::Wd { threshold: 0.35 },
         components: &["wd-convnext"],
@@ -375,7 +433,7 @@ pub const MODELS: &[CatalogModel] = &[
         id: "wd-swinv2",
         name: "WD SwinV2 v3",
         tool: AiTool::Tagging,
-        rank: 7,
+        rank: 8,
         high_accuracy: false,
         engine: Engine::Wd { threshold: 0.35 },
         components: &["wd-swinv2"],
@@ -389,7 +447,7 @@ pub const MODELS: &[CatalogModel] = &[
         id: "wd-vit-large",
         name: "WD ViT Large v3",
         tool: AiTool::Tagging,
-        rank: 8,
+        rank: 9,
         high_accuracy: true,
         engine: Engine::Wd { threshold: 0.35 },
         components: &["wd-vit-large"],
@@ -403,7 +461,7 @@ pub const MODELS: &[CatalogModel] = &[
         id: "danbooru-v1",
         name: "Danbooru Tagger v1 (24,000 tags, no characters)",
         tool: AiTool::Tagging,
-        rank: 9,
+        rank: 10,
         high_accuracy: true,
         engine: Engine::DanbooruV1 { threshold: 0.5 },
         components: &["danbooru-v1"],
@@ -413,11 +471,29 @@ pub const MODELS: &[CatalogModel] = &[
         ram_mb: 2923,
         license: "Apache-2.0",
     },
+    // Below WD EVA02 alone: the presets don't pick a download of 3.4 GB
+    // that only furry and Pokémon art needs.
+    CatalogModel {
+        id: "wd-eva02-hydra",
+        name: "WD EVA02 Large v3 with Hydra 3.5 (anime, furry, Pokémon)",
+        tool: AiTool::Tagging,
+        rank: 11,
+        high_accuracy: false,
+        engine: Engine::WithHydra {
+            danbooru: "wd-eva02",
+        },
+        components: &["wd-eva02", "hydra"],
+        kernel: Kernel::Float,
+        cpu_ms: PAIR_CPU_MS,
+        gpu_ms: PAIR_GPU_MS,
+        ram_mb: PAIR_RAM_MB,
+        license: "Apache-2.0",
+    },
     CatalogModel {
         id: "wd-eva02",
         name: "WD EVA02 Large v3",
         tool: AiTool::Tagging,
-        rank: 10,
+        rank: 12,
         high_accuracy: true,
         engine: Engine::Wd { threshold: 0.5 },
         components: &["wd-eva02"],

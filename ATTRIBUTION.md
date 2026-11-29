@@ -14,6 +14,8 @@ Not bundled: downloaded from Hugging Face by each server when its admin installs
 | WD ViT Large Tagger v3 | SmilingWolf | https://huggingface.co/SmilingWolf/wd-vit-large-tagger-v3 | Apache-2.0 |
 | Danbooru Tagger v1 | Redstonexs | https://huggingface.co/Redstonexs/danbooru-tagger-v1 | Apache-2.0 |
 | WD EVA02 Large Tagger v3 | SmilingWolf | https://huggingface.co/SmilingWolf/wd-eva02-large-tagger-v3 | Apache-2.0 |
+| Haruka Tagger | KaraKaraWitch | https://huggingface.co/KaraKaraWitch/haruka-tagger | Apache-2.0 |
+| Hydra 3.5 (ONNX) | RedRocket, AstralFemboy | https://huggingface.co/AstralFemboy/hydra-3.5-onnx (from https://huggingface.co/RedRocket/Hydra) | Apache-2.0 |
 | Opus-MT (ONNX) | Helsinki-NLP, Xenova | https://huggingface.co/Xenova/opus-mt-ja-en | Apache-2.0 |
 | M2M-100 418M (ONNX) | Meta, Xenova | https://huggingface.co/Xenova/m2m100_418M | MIT |
 | MADLAD-400 3B (ONNX) | Google, Kutalia | https://huggingface.co/Kutalia/madlad400-3b-mt-onnx | Apache-2.0 |

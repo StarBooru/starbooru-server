@@ -12,6 +12,7 @@ pub mod ai_worker;
 pub mod autotag;
 pub mod blacklist;
 pub mod color;
+pub mod e621;
 pub mod edit;
 pub mod figure;
 pub mod filter;

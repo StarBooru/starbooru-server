@@ -28,6 +28,7 @@ pub struct Runtime {
     sessions: Vec<Loaded>,
     pub tokenizers: HashMap<String, Rc<Tokenizer>>,
     pub tags: HashMap<String, Rc<TagList>>,
+    pub hydra: HashMap<String, Rc<crate::hydra::Labels>>,
     pub gemma_start: Option<GemmaStart>,
 }
 
@@ -135,6 +136,7 @@ impl Runtime {
             sessions: Vec::new(),
             tokenizers: HashMap::new(),
             tags: HashMap::new(),
+            hydra: HashMap::new(),
             gemma_start: None,
         })
     }

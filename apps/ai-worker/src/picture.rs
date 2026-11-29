@@ -26,9 +26,9 @@ pub fn decode(base64_jpeg: &str) -> Result<RgbImage, String> {
         .map_err(|_| "not a picture".to_string())
 }
 
-/// Channels first, 0 to 1, stretched to a square.
-pub fn stretched_chw(image: &RgbImage, size: u32) -> (Vec<i64>, Vec<f32>) {
-    let small = image::imageops::resize(image, size, size, FilterType::CatmullRom);
+/// Channels first, 0 to 1, stretched to a square with `filter`.
+pub fn stretched_chw(image: &RgbImage, size: u32, filter: FilterType) -> (Vec<i64>, Vec<f32>) {
+    let small = image::imageops::resize(image, size, size, filter);
     let side = i64::from(size);
     let pixels = small.as_raw();
     let mut data = Vec::with_capacity(pixels.len());
@@ -89,6 +89,43 @@ pub fn padded_bgr_hwc(image: &RgbImage, size: u32) -> (Vec<i64>, Vec<f32>) {
         .collect();
     let side = i64::from(size);
     (vec![1, side, side, 3], data)
+}
+
+/// The picture fitted in a white `size`² square, centred: RGB channels
+/// first, with each channel's 0 to 1 shifted by `mean` and scaled by `std`.
+pub fn fitted_chw(
+    image: &RgbImage,
+    size: u32,
+    mean: [f32; 3],
+    std: [f32; 3],
+) -> (Vec<i64>, Vec<f32>) {
+    let (w, h) = image.dimensions();
+    let canvas = if (w, h) == (size, size) {
+        image.clone()
+    } else {
+        let scale =
+            (f64::from(size) / f64::from(w.max(1))).min(f64::from(size) / f64::from(h.max(1)));
+        let nw = ((f64::from(w) * scale) as u32).clamp(1, size);
+        let nh = ((f64::from(h) * scale) as u32).clamp(1, size);
+        let small = image::imageops::resize(image, nw, nh, FilterType::CatmullRom);
+        let mut canvas = RgbImage::from_pixel(size, size, image::Rgb([255, 255, 255]));
+        let (x, y) = (i64::from((size - nw) / 2), i64::from((size - nh) / 2));
+        image::imageops::replace(&mut canvas, &small, x, y);
+        canvas
+    };
+    let pixels = canvas.as_raw();
+    let mut data = Vec::with_capacity(pixels.len());
+    for (channel, (m, s)) in mean.into_iter().zip(std).enumerate() {
+        data.extend(
+            pixels
+                .iter()
+                .skip(channel)
+                .step_by(3)
+                .map(|&v| (f32::from(v) / 255.0 - m) / s),
+        );
+    }
+    let side = i64::from(size);
+    (vec![1, 3, side, side], data)
 }
 
 /// The picture fit into `fit` pixels and put in the top-left corner of a
@@ -180,7 +217,7 @@ mod tests {
     #[test]
     fn tensors_have_the_shape_they_claim() {
         let image = generated(30, 10);
-        let (shape, data) = stretched_chw(&image, 8);
+        let (shape, data) = stretched_chw(&image, 8, FilterType::CatmullRom);
         assert_eq!(shape, [1, 3, 8, 8]);
         assert_eq!(data.len(), 3 * 8 * 8);
         assert!(data.iter().all(|v| (0.0..=1.0).contains(v)));

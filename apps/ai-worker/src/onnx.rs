@@ -18,6 +18,12 @@ pub fn ints(shape: &[i64], data: Vec<i64>) -> Result<DynValue, String> {
         .map_err(|e| e.to_string())
 }
 
+pub fn bools(shape: &[i64], data: Vec<bool>) -> Result<DynValue, String> {
+    Tensor::from_array((shape.to_vec(), data))
+        .map(|t| t.into_dyn())
+        .map_err(|e| e.to_string())
+}
+
 pub fn flag(value: bool) -> Result<DynValue, String> {
     Tensor::from_array((vec![1_i64], vec![value]))
         .map(|t| t.into_dyn())

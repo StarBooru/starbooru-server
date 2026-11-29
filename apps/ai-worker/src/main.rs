@@ -8,6 +8,7 @@
 
 mod calibrate;
 mod comics;
+mod hydra;
 mod onnx;
 mod people;
 mod picture;

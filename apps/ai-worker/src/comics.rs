@@ -1,6 +1,7 @@
 //! Finding and reading the text of a comic page.
 
 use image::RgbImage;
+use image::imageops::FilterType;
 use starbooru_core::ai_worker::{DAMAGED_MODEL, TextBox};
 
 use crate::onnx;
@@ -71,7 +72,7 @@ pub fn detect(
     image: &RgbImage,
 ) -> Result<Vec<TextBox>, String> {
     let path = rt.file(detector, detector_file(detector)?)?;
-    let (shape, data) = picture::stretched_chw(image, DETECTOR_SIZE);
+    let (shape, data) = picture::stretched_chw(image, DETECTOR_SIZE, FilterType::CatmullRom);
     let (width, height) = image.dimensions();
     let session = rt.session(&path, gpu)?;
     let outputs = session

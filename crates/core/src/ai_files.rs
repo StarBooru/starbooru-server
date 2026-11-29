@@ -155,6 +155,54 @@ pub const WD_EVA02: &[ModelFile] = &[
     },
 ];
 
+pub const HARUKA: &[ModelFile] = &[
+    ModelFile {
+        repo: "KaraKaraWitch/haruka-tagger",
+        rev: "a65f3de8a32da3a40eec6b41bd45b47ad1a1e7be",
+        path: "haruka-tagger.onnx",
+        sha256: "b28b2297e3b17609ee4f1bb211f4f84906cfa9b35fad7f51a99bd492c774d2f5",
+        size: 822251226,
+    },
+    ModelFile {
+        repo: "KaraKaraWitch/haruka-tagger",
+        rev: "a65f3de8a32da3a40eec6b41bd45b47ad1a1e7be",
+        path: "haruka-tagger_metadata.json",
+        sha256: "2cf9d93efb84c6c2fe253e444ae6b6b47caf5c4e426eb38aa1b7ac24d5f1b3fe",
+        size: 12733242,
+    },
+];
+
+pub const HYDRA: &[ModelFile] = &[
+    ModelFile {
+        repo: "AstralFemboy/hydra-3.5-onnx",
+        rev: "1fc6da37c148b5bb9a767b258aa5400ea4ad0dd4",
+        path: "model.onnx",
+        sha256: "00d9298974b586bf40789ce0c9d7b04eabee9955d99480a4a30614ebb3f55c69",
+        size: 5404822,
+    },
+    ModelFile {
+        repo: "AstralFemboy/hydra-3.5-onnx",
+        rev: "1fc6da37c148b5bb9a767b258aa5400ea4ad0dd4",
+        path: "model.onnx.data",
+        sha256: "8da47318cebfe3e7b9ee139eba9eaee00a56cdd3274464a94805b3866b75a049",
+        size: 2099094464,
+    },
+    ModelFile {
+        repo: "AstralFemboy/hydra-3.5-onnx",
+        rev: "1fc6da37c148b5bb9a767b258aa5400ea4ad0dd4",
+        path: "pos_embed.npy",
+        sha256: "8568f0a569abe91c086c289150dda9c4e6036c0ff64b40e636c566b3d3ffcaa7",
+        size: 1179776,
+    },
+    ModelFile {
+        repo: "AstralFemboy/hydra-3.5-onnx",
+        rev: "1fc6da37c148b5bb9a767b258aa5400ea4ad0dd4",
+        path: "tags.json",
+        sha256: "933138a0264564355020269a65d66c3ae1ee29efddc535e46e9ea46cba313160",
+        size: 1178308,
+    },
+];
+
 pub const M2M: &[ModelFile] = &[
     ModelFile {
         repo: "Xenova/m2m100_418M",

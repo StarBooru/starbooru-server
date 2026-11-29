@@ -161,14 +161,17 @@ Under *Models* you can install, uninstall or use any model that fits in memory; 
 
 | Tool | Model | Download | 2 cores | Radeon RX 9060 XT | Memory | License |
 |---|---|---|---|---|---|---|
+| Tags | Hydra 3.5, trained on e621: furry, Pokémon and cartoons, in Danbooru's tag names where they differ | 2.1 GB | 14 s | ≈1.5 s | 3.1 GB | Apache-2.0 |
 | Tags | ML-Danbooru TResNet (640 px) | 236 MB | 0.7 s | 0.09 s | 0.7 GB | MIT |
 | Tags | JoyTag, also for photographs | 366 MB | 0.9 s | 0.07 s | 0.8 GB | Apache-2.0 |
+| Tags | Haruka (characters and series to 2026; its artist and year tags are left out) | 835 MB | 1.2 s | ≈0.1 s | 1.5 GB | Apache-2.0 |
 | Tags | ML-Danbooru CAFormer | 287 MB | 1.1 s | 0.2 s | 0.9 GB | MIT |
 | Tags | WD ViT v3 | 378 MB | 0.8 s | 0.07 s | 0.8 GB | Apache-2.0 |
 | Tags | WD ConvNext v3 | 395 MB | 0.7 s | 0.06 s | 0.8 GB | Apache-2.0 |
 | Tags | WD SwinV2 v3 | 470 MB | 0.9 s | 0.09 s | 0.9 GB | Apache-2.0 |
 | Tags | WD ViT Large v3 (high accuracy) | 1.3 GB | 3.8 s | 0.2 s | 1.9 GB | Apache-2.0 |
 | Tags | Danbooru Tagger v1 (high accuracy; 24,000 tags, no characters or rating) | 660 MB | 4.6 s | 0.3 s | 2.9 GB | Apache-2.0 |
+| Tags | WD EVA02 Large v3 with Hydra 3.5, for anime with furry and Pokémon art | 3.4 GB | 18 s | ≈1.9 s | 4.9 GB | Apache-2.0 |
 | Tags | WD EVA02 Large v3 (high accuracy) | 1.3 GB | 3.7 s | 0.4 s | 2.1 GB | Apache-2.0 |
 | Translation | Opus-MT | 354 MB, plus about 120 MB per extra language | 0.5 s | | 0.8 GB | Apache-2.0 |
 | Translation | M2M-100 418M | 640 MB | 1.3 s | | 2.2 GB | MIT |
