@@ -1,6 +1,7 @@
 //! StarBooru server: JSON API, media storage and web app hosting.
 
 mod ai;
+mod analysis;
 mod auth;
 mod avatars;
 mod backup;

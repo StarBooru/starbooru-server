@@ -16,7 +16,7 @@ use starbooru_core::figure::{Figure, MAX_FIGURES, clean_each};
 use starbooru_core::people_ai::{self, FoundPeople};
 use starbooru_core::{AiMode, AiTool, FaceBox, MediaKind, TagCategory};
 use tokio::sync::SemaphorePermit;
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::ai::{self, Route};
 use crate::error::{AppError, AppResult};
@@ -316,17 +316,6 @@ pub(crate) async fn suggest_within(
         });
     }
     Ok(FoundPeople { figures, model })
-}
-
-/// Whether the people tool runs on new posts.
-pub async fn is_on(state: &AppState) -> bool {
-    match crate::settings::ai(state).await {
-        Ok(setup) => setup.tool(AiTool::People).mode != AiMode::Off,
-        Err(e) => {
-            warn!("the AI settings can't be read: {e}");
-            false
-        }
-    }
 }
 
 /// Finds the people in a new post and saves them, when the tool is on and

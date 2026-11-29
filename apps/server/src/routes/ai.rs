@@ -5,9 +5,9 @@ use axum::Json;
 use axum::extract::{Path, State};
 use starbooru_core::{
     AiAdminStatus, AiGeneralUpdate, AiMode, AiStatus, AiTestResult, AiTool, AiToolUpdate,
-    FoundPeople, PanelTranslation, TagCategory, TagSuggestion, TagSuggestions, TranslateRequest,
-    Translation, clean_general_update, clean_language, clean_tool_update, clean_translation,
-    translate_prompt,
+    AnalysisQueue, FoundPeople, PanelTranslation, TagCategory, TagSuggestion, TagSuggestions,
+    TranslateRequest, Translation, clean_general_update, clean_language, clean_tool_update,
+    clean_translation, translate_prompt,
 };
 
 use super::admin::require_admin_session;
@@ -51,6 +51,19 @@ pub async fn status(State(state): State<AppState>, _user: AuthUser) -> AppResult
     }))
 }
 
+/// `GET /ai/analyzing`: the caller's new posts the AI is still looking at,
+/// and how long that takes here.
+pub async fn analyzing(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> AppResult<Json<AnalysisQueue>> {
+    crate::analysis::load(&state).await;
+    Ok(Json(AnalysisQueue {
+        posts: state.analyses.of(user.id),
+        suggest_ms: crate::ai::suggest_ms(&state).await,
+    }))
+}
+
 /// `POST /posts/{id}/suggest-tags`: asks the tagging model for tags. The post
 /// is not changed.
 pub async fn suggest_tags(
@@ -60,7 +73,11 @@ pub async fn suggest_tags(
 ) -> AppResult<Json<TagSuggestions>> {
     let setup = settings::ai(&state).await?;
     let route = ai::route(&state, &setup.tool(AiTool::Tagging)).await?;
+    let started = std::time::Instant::now();
     let parsed = ai::suggest(&state, &route, id).await?;
+    // Timed with the uploads', as the same model does the same work.
+    let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    crate::analysis::record(&state, &ai::tag_key(&route), ms).await;
     let names: Vec<String> = parsed.tags.iter().map(|(n, _)| n.clone()).collect();
     // Each name, its canonical name (through aliases) and that tag's
     // category when it exists.
@@ -297,6 +314,80 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await });
         format!("http://{addr}/v1")
+    }
+
+    /// A fake provider that takes `ms` to answer `answer` to any request.
+    async fn slow_provider(answer: &'static str, ms: u64) -> String {
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(move || async move {
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                let reply = json!({ "choices": [{ "message": { "content": answer } }] });
+                (StatusCode::OK, reply.to_string())
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        format!("http://{addr}/v1")
+    }
+
+    /// The new posts are listed while the AI looks at them, to their
+    /// uploader only, and the time it took is what the next should take.
+    #[tokio::test]
+    async fn says_which_new_posts_the_ai_is_looking_at() {
+        let url = slow_provider(ANSWER, 700).await;
+        let Some(app) = testing::app_with(|c| {
+            c.ai.url = url;
+            c.ai.key = "sk-test".into();
+            c.ai.model = "llava".into();
+            c.ai.autotag = true;
+        })
+        .await
+        else {
+            return;
+        };
+        let admin = app.register("admin").await;
+        let other = app.register("other").await;
+        let queue = |token: &str| {
+            let app = &app;
+            let token = token.to_owned();
+            async move { app.get("/api/v1/ai/analyzing", &token).await.json() }
+        };
+        let empty = queue(&admin).await;
+        assert_eq!(empty["posts"], json!([]));
+        // Nothing timed yet: an API's guess.
+        assert_eq!(empty["suggest_ms"], 10_000);
+        let id = app.upload_png(&admin, 31, "").await;
+        let listed = queue(&admin).await;
+        assert_eq!(listed["posts"][0]["post_id"], id, "{listed}");
+        assert_eq!(listed["posts"][0]["expected_ms"], 10_000);
+        assert_eq!(queue(&other).await["posts"], json!([]));
+        let mut ran = false;
+        for _ in 0..40 {
+            let now = queue(&admin).await;
+            if now["posts"][0]["running"] == true {
+                ran = true;
+                assert_eq!(now["posts"][0]["ahead"], 0);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(ran);
+        wait_tagged(&app, &admin, id).await;
+        let mut done = json!(null);
+        for _ in 0..100 {
+            done = queue(&admin).await;
+            if done["posts"] == json!([]) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(done["posts"], json!([]), "{done}");
+        // Measured: what the provider took, and a little more.
+        let ms = done["suggest_ms"].as_u64().unwrap();
+        assert!((700..5000).contains(&ms), "{ms}");
+        app.finish().await;
     }
 
     /// A fake provider for text-only requests: answers `answer` when the

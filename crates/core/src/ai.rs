@@ -61,6 +61,32 @@ pub struct AiStatus {
     pub autotag: bool,
 }
 
+/// A new post the AI is looking at, or will once the posts ahead of it are
+/// done: tagging it, then finding its people.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Analysis {
+    pub post_id: i64,
+    /// Being looked at, not waiting its turn.
+    pub running: bool,
+    /// Since it started, or since it was queued while it waits.
+    pub elapsed_ms: u64,
+    /// What it should take once started, from the last pictures this server
+    /// looked at. `None` for a moment at first.
+    pub expected_ms: Option<u64>,
+    /// Posts before it, being looked at or waiting: 0 once it runs.
+    pub ahead: u32,
+}
+
+/// `GET /ai/analyzing`: the caller's new posts the AI hasn't finished with.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnalysisQueue {
+    /// In the order the AI takes them.
+    pub posts: Vec<Analysis>,
+    /// What a tag suggestion (`POST /posts/{id}/suggest-tags`) should take
+    /// here now. `None` while tagging is off.
+    pub suggest_ms: Option<u64>,
+}
+
 /// How one AI tool is set up. The key itself is never returned.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiToolSettings {

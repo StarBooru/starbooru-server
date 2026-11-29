@@ -125,6 +125,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::delete(ai::uninstall_model),
         )
         .route("/ai", get(ai::status))
+        .route("/ai/analyzing", get(ai::analyzing))
         .route("/posts/{id}/suggest-tags", post(ai::suggest_tags))
         .route("/posts/{id}/find-people", post(ai::find_people))
         .route("/posts/{id}/translate", post(ai::translate))

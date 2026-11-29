@@ -24,10 +24,10 @@ use starbooru_core::{
     VoteRequest,
 };
 use starbooru_core::{
-    AiAdminStatus, AiGeneralUpdate, AiStatus, AiTestResult, AiTool, AiToolUpdate, BooruAccount,
-    PanelTranslation, RemotePost, RemotePostQuery, RemoteTag, RemoteTagQuery, SaveBooruAccount,
-    SaveRemoteSearch, SavedRemoteSearch, TagSuggestions, TranslateRequest, Translation,
-    UpdateInstall, UpdateSettings, UpdateStatus,
+    AiAdminStatus, AiGeneralUpdate, AiStatus, AiTestResult, AiTool, AiToolUpdate, AnalysisQueue,
+    BooruAccount, PanelTranslation, RemotePost, RemotePostQuery, RemoteTag, RemoteTagQuery,
+    SaveBooruAccount, SaveRemoteSearch, SavedRemoteSearch, TagSuggestions, TranslateRequest,
+    Translation, UpdateInstall, UpdateSettings, UpdateStatus,
 };
 use starbooru_core::{
     AvatarCrop, CategoryUpdate, ForumCategory, ForumPost, ForumPostBody, ForumThread, NewCategory,
@@ -467,6 +467,12 @@ impl Client {
     /// Whether the server offers AI features.
     pub async fn ai_status(&self) -> Result<AiStatus> {
         Self::send(self.request(Method::GET, "/ai")?).await
+    }
+
+    /// The caller's new posts the AI is still looking at, and how long it
+    /// takes here.
+    pub async fn analyzing(&self) -> Result<AnalysisQueue> {
+        Self::send(self.request(Method::GET, "/ai/analyzing")?).await
     }
 
     /// Tags an AI model suggests for a post. The post is not changed.

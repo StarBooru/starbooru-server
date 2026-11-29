@@ -9,7 +9,7 @@
 //! is never logged or returned to clients; neither are images or answers.
 
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -33,8 +33,11 @@ const MAX_ANSWER_BYTES: usize = 1 << 20;
 const MAX_IMAGE_BYTES: usize = 8 << 20;
 const USER_AGENT: &str = concat!("StarBooru/", env!("CARGO_PKG_VERSION"));
 
-/// Auto-tagging runs at most this many requests at once.
-static AUTOTAG_SLOTS: Semaphore = Semaphore::const_new(2);
+/// New posts the AI looks at together: two through an API, one with the
+/// built-in models, whose worker answers one request at a time, so that a
+/// post's time is its own.
+const ANALYSIS_SLOTS: u32 = 2;
+static ANALYSIS: Semaphore = Semaphore::const_new(ANALYSIS_SLOTS as usize);
 
 /// An OpenAI-compatible API.
 #[derive(Clone, Default)]
@@ -311,31 +314,149 @@ pub async fn suggest(
 /// the uploader, or else by the server's setting, then finding its people
 /// when that tool is on. An uploader who turns auto-tagging off gets
 /// neither. Failures are logged without content and never affect the
-/// upload.
-pub fn autotag_later(state: &AppState, post_id: i64, wanted: Option<bool>) {
+/// upload. The post is among the uploader's analyses from now on, so an
+/// app that asks as soon as the upload is done finds it.
+pub async fn autotag_later(state: &AppState, post_id: i64, uploader: i64, wanted: Option<bool>) {
     if wanted == Some(false) {
         return;
     }
+    let plan = match plan(state, wanted).await {
+        Ok(plan) => plan,
+        Err(e) => {
+            warn!(post_id, "automatic tagging failed: {e}");
+            return;
+        }
+    };
+    if plan.tagging.is_none() && !plan.people {
+        return;
+    }
+    let expected: u64 = plan
+        .tagger
+        .iter()
+        .chain(&plan.finder)
+        .map(|w| expected_of(state, w))
+        .sum();
+    state.analyses.queue(post_id, uploader);
+    state.analyses.expect(post_id, expected);
     let state = state.clone();
-    tokio::spawn(async move { after_upload(&state, post_id, wanted).await });
+    tokio::spawn(async move { after_upload(&state, post_id, plan).await });
+}
+
+/// Who does each step for a new post: the tagger and the people finder,
+/// each `None` when it doesn't run or can't answer now.
+struct Plan {
+    tagging: Option<ToolSetup>,
+    tagger: Option<(String, u64, bool)>,
+    people: bool,
+    finder: Option<(String, u64, bool)>,
+}
+
+async fn plan(state: &AppState, wanted: Option<bool>) -> AppResult<Plan> {
+    let setup = crate::settings::ai(state).await?;
+    let tagging_tool = setup.tool(AiTool::Tagging);
+    let tagging = wanted.unwrap_or(setup.autotag) && tagging_tool.mode != AiMode::Off;
+    let people_tool = setup.tool(AiTool::People);
+    let people = people_tool.mode != AiMode::Off;
+    crate::analysis::load(state).await;
+    let tagger = if tagging {
+        worker_of(state, &tagging_tool, "tag").await
+    } else {
+        None
+    };
+    let finder = if people {
+        worker_of(state, &people_tool, "people").await
+    } else {
+        None
+    };
+    Ok(Plan {
+        tagging: tagging.then_some(tagging_tool),
+        tagger,
+        people,
+        finder,
+    })
+}
+
+/// What does a step of the analysis, as its times are kept (`tag:wd-eva02`),
+/// and what it should take before it has been timed here. `None` when the
+/// tool can't answer now.
+async fn worker_of(state: &AppState, tool: &ToolSetup, step: &str) -> Option<(String, u64, bool)> {
+    let route = route(state, tool).await.ok()?;
+    let (estimate, local) = match &route {
+        Route::Local(active) => (state.local_ai.estimate_ms(active.model), true),
+        Route::Api(_) => (crate::analysis::API_MS, false),
+    };
+    Some((key_of(&route, step), estimate, local))
+}
+
+fn key_of(route: &Route, step: &str) -> String {
+    match route {
+        Route::Local(active) => format!("{step}:{}", active.model.id),
+        Route::Api(provider) => format!("{step}:api:{}", provider.model),
+    }
+}
+
+/// What tagging through `route` is timed as.
+pub fn tag_key(route: &Route) -> String {
+    key_of(route, "tag")
+}
+
+/// What a step should take now: its middle time here, or the estimate.
+fn expected_of(state: &AppState, (key, estimate, _): &(String, u64, bool)) -> u64 {
+    state.analyses.expected(key).unwrap_or(*estimate)
+}
+
+/// What a tag suggestion should take here now, `None` while tagging is off.
+pub async fn suggest_ms(state: &AppState) -> Option<u64> {
+    let setup = crate::settings::ai(state).await.ok()?;
+    let tagger = worker_of(state, &setup.tool(AiTool::Tagging), "tag").await?;
+    crate::analysis::load(state).await;
+    Some(expected_of(state, &tagger))
 }
 
 /// What [`autotag_later`] runs.
-pub(crate) async fn after_upload(state: &AppState, post_id: i64, wanted: Option<bool>) {
-    let people = crate::people_ai::is_on(state).await;
-    let held = match autotag(state, post_id, wanted, people).await {
-        Ok(held) => held,
-        Err(e) => {
-            warn!(post_id, "automatic tagging failed: {e}");
-            Vec::new()
+async fn after_upload(state: &AppState, post_id: i64, plan: Plan) {
+    let _watched = crate::analysis::Watched::new(state, post_id);
+    let Plan {
+        tagging,
+        tagger,
+        people,
+        finder,
+    } = plan;
+    let local = tagger.iter().chain(&finder).any(|(_, _, local)| *local);
+    let permits = if local { ANALYSIS_SLOTS } else { 1 };
+    let Ok(_turn) = ANALYSIS.acquire_many(permits).await else {
+        return;
+    };
+    state.analyses.start(post_id);
+    let held = if let Some(tagging_tool) = &tagging {
+        let started = Instant::now();
+        match autotag(state, post_id, tagging_tool, people).await {
+            Ok(held) => {
+                if let Some((key, _, _)) = &tagger {
+                    crate::analysis::record(state, key, elapsed_ms(started)).await;
+                }
+                held
+            }
+            Err(e) => {
+                warn!(post_id, "automatic tagging failed: {e}");
+                Vec::new()
+            }
         }
+    } else {
+        Vec::new()
     };
     if !people {
         return;
     }
     // After the tags, which count towards the post's limit.
+    let started = Instant::now();
     let found = match crate::people_ai::find_for_new_post(state, post_id).await {
-        Ok(saved) => saved,
+        Ok(saved) => {
+            if let Some((key, _, _)) = &finder {
+                crate::analysis::record(state, key, elapsed_ms(started)).await;
+            }
+            saved
+        }
         Err(e) => {
             warn!(post_id, "finding people failed: {e}");
             false
@@ -348,24 +469,19 @@ pub(crate) async fn after_upload(state: &AppState, post_id: i64, wanted: Option<
     }
 }
 
+fn elapsed_ms(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 /// Tags a new post. With `hold_figures` the model's people aren't saved but
 /// returned, for the people tool to go first.
 async fn autotag(
     state: &AppState,
     post_id: i64,
-    wanted: Option<bool>,
+    tool: &ToolSetup,
     hold_figures: bool,
 ) -> AppResult<Vec<Figure>> {
-    let setup = crate::settings::ai(state).await?;
-    let tool = setup.tool(AiTool::Tagging);
-    if !wanted.unwrap_or(setup.autotag) || tool.mode == AiMode::Off {
-        return Ok(Vec::new());
-    }
-    let route = route(state, &tool).await?;
-    let _slot = AUTOTAG_SLOTS
-        .acquire()
-        .await
-        .map_err(|_| AppError::Internal("auto-tagging is shutting down".into()))?;
+    let route = route(state, tool).await?;
     let mut parsed = suggest(state, &route, post_id).await?;
     let held = if hold_figures {
         std::mem::take(&mut parsed.figures)

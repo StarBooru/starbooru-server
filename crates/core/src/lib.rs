@@ -50,9 +50,9 @@ pub use agent::describe_user_agent;
 pub use ai::{
     AiAdminStatus, AiGeneralUpdate, AiInstallProgress, AiModelOption, AiPresetOption,
     AiRuntimeStatus, AiStatus, AiTestResult, AiToolSettings, AiToolState, AiToolStatus,
-    AiToolUpdate, TagSuggestion, TagSuggestions, TranslateRequest, Translation,
-    clean_general_update, clean_language, clean_tool_update, clean_translation, parse_suggestions,
-    translate_prompt,
+    AiToolUpdate, Analysis, AnalysisQueue, TagSuggestion, TagSuggestions, TranslateRequest,
+    Translation, clean_general_update, clean_language, clean_tool_update, clean_translation,
+    parse_suggestions, translate_prompt,
 };
 pub use ai_catalog::{AiMode, AiPreset, AiTool};
 pub use autotag::{META_TAGS, META_VERSION, MediaFacts, meta_tags, meta_tags_since};

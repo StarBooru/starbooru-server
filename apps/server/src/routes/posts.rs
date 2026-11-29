@@ -1267,7 +1267,7 @@ pub(super) async fn record_post(
     .await
     {
         Ok(id) => {
-            crate::ai::autotag_later(state, id, *autotag);
+            crate::ai::autotag_later(state, id, user_id, *autotag).await;
             crate::ocr::spawn_scan(state, id);
             Ok(Stored::Added(id))
         }

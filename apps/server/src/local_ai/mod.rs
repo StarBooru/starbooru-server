@@ -115,6 +115,12 @@ impl LocalAi {
         self.shared().runtime.clone()
     }
 
+    /// What a model should take on this machine: its measured time, or the
+    /// catalog's scaled by the calibration.
+    pub fn estimate_ms(&self, model: &CatalogModel) -> u64 {
+        u64::from(self.machine().estimate_ms(model))
+    }
+
     fn machine(&self) -> Machine {
         let shared = self.shared();
         Machine {
