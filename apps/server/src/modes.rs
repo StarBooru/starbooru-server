@@ -66,6 +66,10 @@ enum Kept {
     Table(&'static str),
     /// A column of `users`, emptied where it is set.
     UserColumn(&'static str),
+    /// The keys in `library_imports` of accounts that aren't administrators.
+    /// An import that loses its key while it is going stops: going on as a
+    /// guest would miss posts without saying so.
+    ImportKeys,
 }
 
 impl Kept {
@@ -73,6 +77,7 @@ impl Kept {
     fn name(&self) -> &'static str {
         match self {
             Kept::Table(name) | Kept::UserColumn(name) => name,
+            Kept::ImportKeys => "library_imports",
         }
     }
 
@@ -82,6 +87,10 @@ impl Kept {
             Kept::UserColumn(column) => {
                 format!("SELECT count(*) FROM users WHERE {column} IS NOT NULL")
             }
+            Kept::ImportKeys => "SELECT count(*) FROM library_imports i \
+                 JOIN users u ON u.id = i.user_id WHERE u.role <> 'admin' \
+                 AND (i.sealed_secret IS NOT NULL OR i.secret IS NOT NULL)"
+                .to_owned(),
         }
     }
 
@@ -91,13 +100,21 @@ impl Kept {
             Kept::UserColumn(column) => {
                 format!("UPDATE users SET {column} = NULL WHERE {column} IS NOT NULL")
             }
+            Kept::ImportKeys => "UPDATE library_imports i SET login = NULL, secret = NULL, \
+                 sealed_secret = NULL, key_erased = true, \
+                 state = CASE WHEN i.state IN ('queued', 'running') THEN 'stopped' \
+                 ELSE i.state END, finished_at = COALESCE(i.finished_at, now()) \
+                 FROM users u WHERE u.id = i.user_id AND u.role <> 'admin' \
+                 AND (i.sealed_secret IS NOT NULL OR i.secret IS NOT NULL)"
+                .to_owned(),
         }
     }
 }
 
 /// What each mode has no use for. Public instances share posts by their own
 /// address and don't reach other boorus, so their links and saved accounts
-/// and searches go. Private instances show nobody else a profile, have no
+/// and searches go, and only administrators import libraries there, so the
+/// keys of everyone else's imports go too. Private instances show nobody else a profile, have no
 /// forum and don't vote on tags; display names and the forum's categories
 /// stay, for a server that goes public again. Rows go in the order they are
 /// deleted: forum posts before their threads.
@@ -116,6 +133,11 @@ const UNUSED: &[Unused] = &[
         mode: Mode::Public,
         kind: changes::REMOTE_SEARCHES,
         kept: Kept::Table("remote_searches"),
+    },
+    Unused {
+        mode: Mode::Public,
+        kind: changes::LIBRARY_KEYS,
+        kept: Kept::ImportKeys,
     },
     Unused {
         mode: Mode::Private,
@@ -468,6 +490,18 @@ fn sentence(kind: &str, count: u64, done: bool) -> String {
                 "saved searches on other boorus"
             },
             deleted.to_owned(),
+        ),
+        changes::LIBRARY_KEYS => (
+            if one {
+                "saved key of a library import"
+            } else {
+                "saved keys of library imports"
+            },
+            format!(
+                "{deleted}, as only administrators import libraries on a public server; \
+                 the imports stay listed, and ones still going {}",
+                if done { "were stopped" } else { "will stop" }
+            ),
         ),
         changes::STAR_VOTES_CONVERTED => (
             if one { "star vote" } else { "star votes" },

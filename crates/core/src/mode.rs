@@ -137,6 +137,10 @@ pub mod changes {
     pub const BOORU_ACCOUNTS: &str = "booru_accounts";
     /// Saved searches on other boorus, deleted going public.
     pub const REMOTE_SEARCHES: &str = "remote_searches";
+    /// Keys saved with the library imports of accounts that aren't
+    /// administrators, deleted going public. The imports stay listed, and
+    /// ones still going stop.
+    pub const LIBRARY_KEYS: &str = "library_keys";
     /// Star votes of 1, 2, 4 or 5 that become likes and dislikes.
     pub const STAR_VOTES_CONVERTED: &str = "star_votes_converted";
     /// Star votes of 3, which are neither and so are deleted.

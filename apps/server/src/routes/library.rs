@@ -142,13 +142,11 @@ fn seal(
         .transpose()
 }
 
-/// The client for what this account may reach: an administrator may read a site
-/// on the server's own network, others only as far as URL import allows.
 /// On a public instance only administrators import libraries: an import
 /// brings in a whole site, for everyone to see.
-async fn may_import(state: &AppState, user: &AuthUser) -> AppResult<()> {
+async fn may_import(db: impl sqlx::PgExecutor<'_>, user: &AuthUser) -> AppResult<()> {
     if user.role != Role::Admin
-        && crate::settings::mode(state).await? == starbooru_core::Mode::Public
+        && crate::settings::scoring(db).await?.0 == starbooru_core::Mode::Public
     {
         return Err(AppError::Denied(
             "on a public server only administrators import libraries",
@@ -157,6 +155,8 @@ async fn may_import(state: &AppState, user: &AuthUser) -> AppResult<()> {
     Ok(())
 }
 
+/// The client for what this account may reach: an administrator may read a site
+/// on the server's own network, others only as far as URL import allows.
 fn fetcher_for(state: &AppState, admin: bool) -> AppResult<&Fetcher> {
     let fetcher = if admin {
         state.trusted_fetcher.as_ref()
@@ -250,7 +250,7 @@ pub async fn check(
     user: AuthUser,
     Json(req): Json<LibrarySite>,
 ) -> AppResult<Json<LibraryCheck>> {
-    may_import(&state, &user).await?;
+    may_import(&state.db, &user).await?;
     let req = req
         .clean()
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
@@ -309,7 +309,7 @@ pub async fn create(
     user: AuthUser,
     Json(req): Json<LibrarySite>,
 ) -> AppResult<(StatusCode, Json<LibraryImport>)> {
-    may_import(&state, &user).await?;
+    may_import(&state.db, &user).await?;
     fetcher_for(&state, user.role == Role::Admin)?;
     let req = req
         .clean()
@@ -317,6 +317,9 @@ pub async fn create(
     site_of(req.source, &req.base, req.login.clone(), req.secret.clone())?;
     let sealed = seal(&state, user.id, &req.base, req.secret.as_deref())?;
     let mut tx = state.db.begin().await?;
+    // Held until the key is saved, so a switch to public can't miss it.
+    crate::modes::lock_shared(&mut tx).await?;
+    may_import(&mut *tx, &user).await?;
     check_room(&mut tx, user.id).await?;
     let row: Row = sqlx::query_as(AssertSqlSafe(format!(
         "INSERT INTO library_imports (user_id, source, base, login, sealed_secret, unrated) \
@@ -392,7 +395,7 @@ pub async fn retry(
     Path(id): Path<i64>,
     Json(req): Json<LibraryRetry>,
 ) -> AppResult<Json<LibraryImport>> {
-    may_import(&state, &user).await?;
+    may_import(&state.db, &user).await?;
     fetcher_for(&state, user.role == Role::Admin)?;
     let import = owned(&state, user.id, id).await?;
     if import.state.is_active() {
@@ -407,6 +410,9 @@ pub async fn retry(
     let sealed = seal(&state, user.id, &import.base, secret.as_deref())?;
     let keep = sealed.is_none() && import.key == LibraryKey::Saved;
     let mut tx = state.db.begin().await?;
+    // Held until the key is saved, so a switch to public can't miss it.
+    crate::modes::lock_shared(&mut tx).await?;
+    may_import(&mut *tx, &user).await?;
     check_room(&mut tx, user.id).await?;
     sqlx::query("DELETE FROM library_import_items WHERE import_id = $1 AND error IS NOT NULL")
         .bind(id)

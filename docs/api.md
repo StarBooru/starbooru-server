@@ -215,7 +215,7 @@ A server is private (the default) or public. A private server is one person's or
 | Forum | off: 403 `forum_off` | on (see [Forum](#forum)) |
 | Votes on tags | off: 403 `tag_votes_off` | on (see [Tag votes](#tag-votes)) |
 
-Switching deletes what the new mode has no use for. Going public deletes every share link and every saved account and search on other boorus, and turns star votes into likes; the forum starts with three categories (General, Requests, Site) if it has none. Going private deletes the profile pictures and texts, the forum's threads and posts, the votes on tags and the records of tags voted off posts. Display names and the forum's categories stay, for a server that goes public again; the tags voted off stay off posts, but edits may add them again.
+Switching deletes what the new mode has no use for. Going public deletes every share link and every saved account and search on other boorus, along with the keys saved with library imports by anyone but administrators, and turns star votes into likes; the forum starts with three categories (General, Requests, Site) if it has none. Going private deletes the profile pictures and texts, the forum's threads and posts, the votes on tags and the records of tags voted off posts. Display names and the forum's categories stay, for a server that goes public again; the tags voted off stay off posts, but edits may add them again.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
@@ -230,6 +230,7 @@ A `Change` is `{kind, count, message}`: a machine name, how many, and the same i
 | `share_links` | Share links, deleted going public |
 | `booru_accounts` | Saved accounts on other boorus, deleted going public |
 | `remote_searches` | Saved searches on other boorus, deleted going public |
+| `library_keys` | Keys saved with the [library imports](#library-imports) of accounts that aren't administrators, deleted going public. The imports stay listed, and ones still going stop. |
 | `star_votes_converted` | Votes of 1, 2, 4 or 5 stars that become likes and dislikes |
 | `star_votes_dropped` | Votes of 3 stars, which are neither and are deleted |
 | `like_votes_converted` | Likes and dislikes that become stars |
@@ -716,7 +717,7 @@ Moves a whole library from another self-hosted booru. The server walks that site
 - `LibrarySite` is `{source, base, login?, secret?, unrated}`. `source` is `szurubooru`, `shimmie2`, `danbooru`, `stash`, `blombooru`, `monbooru` or `lanbooru`. `base` is the site's http(s) address. `unrated` is the rating for posts that come without one.
 - `login` and `secret` are sent only to that site and never returned or logged. They stay with the import until it is deleted, so it can go on after a restart and be started again. `secret` is encrypted like the key of a [saved account](#other-boorus).
 - `LibraryImport` is `{id, source, base, state, phase, total?, imported, merged, failed, rules, note?, error?, created_at, finished_at?, key}`. `state` is `queued`, `running`, `done`, `stopped` or `failed`. `phase` is `rules`, `posts` or `groups`. `merged` counts files that were already here, whose tags and likes are added to the post. `note` says what was left out and `error` why it stopped; the server writes both in English.
-- `key` is `saved` when starting it again needs nothing, `guest` when it was started without an account, and `lost` when the key has to be given again: it no longer opens, which is what changing `STARBOORU_SECRET` does, or the import ended on a server from before keys were saved. Starting a `lost` one with an empty body reads what guests can see.
+- `key` is `saved` when starting it again needs nothing, `guest` when it was started without an account, and `lost` when the key has to be given again: it no longer opens, which is what changing `STARBOORU_SECRET` does, the import ended on a server from before keys were saved, or the server went public, which deletes the keys of accounts that aren't administrators. Starting a `lost` one with an empty body reads what guests can see.
 - An administrator's import can reach the server's own network. Anyone else's follows the rules of `POST /posts/import`. Only an administrator's import brings aliases and implications, as they apply to everyone. With URL import off, checking, starting or retrying one answers 400.
 - On a public server only administrators may check, start or retry one; anyone else gets 403 `forbidden`. They stay available there although `/remote/*` is off, as they bring files in rather than browse another booru.
 

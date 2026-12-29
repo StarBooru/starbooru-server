@@ -173,6 +173,19 @@ mod tests {
             assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
         }
 
+        // Library imports with a key: two of an ordinary account, one still
+        // going, and one of the administrator's.
+        sqlx::query(
+            "INSERT INTO library_imports (user_id, source, base, login, sealed_secret, unrated, \
+                                          state, finished_at) \
+             SELECT id, 'danbooru', 'https://danbooru.example', 'me', '\\x00', 2, state, ended \
+             FROM users CROSS JOIN (VALUES ('done', now()), ('running', NULL)) AS s (state, ended) \
+             WHERE username = 'someone' OR state = 'done'",
+        )
+        .execute(app.db())
+        .await
+        .unwrap();
+
         // The preview counts, and changes nothing.
         let preview = |to: &str| {
             let (app, admin, path) = (
@@ -191,6 +204,7 @@ mod tests {
                 ("share_links", 2),
                 ("booru_accounts", 1),
                 ("remote_searches", 1),
+                ("library_keys", 2),
                 ("star_votes_converted", 1),
                 ("star_votes_dropped", 1),
             ])
@@ -203,7 +217,7 @@ mod tests {
         assert_eq!(preview("open").await.status, StatusCode::BAD_REQUEST);
         let r = app.get("/api/v1/admin/mode/preview?to=public", &user).await;
         assert_eq!(r.status, StatusCode::FORBIDDEN);
-        assert_eq!(kinds(&preview("public").await.json()["changes"]).len(), 5);
+        assert_eq!(kinds(&preview("public").await.json()["changes"]).len(), 6);
 
         // A session admin only; a key may look.
         let key = post(&app, &admin, "/api/v1/keys", json!({ "name": "script" }))
@@ -242,6 +256,7 @@ mod tests {
                 ("share_links", 2),
                 ("booru_accounts", 1),
                 ("remote_searches", 1),
+                ("library_keys", 2),
                 ("star_votes_converted", 1),
                 ("star_votes_dropped", 1),
             ])
@@ -266,6 +281,27 @@ mod tests {
                     .unwrap();
             assert_eq!(n, 0, "{table}");
         }
+        // The ordinary account's keys are gone and nothing of its is going;
+        // the administrator's stays.
+        let imports: Vec<(String, String, bool, bool, bool, bool)> = sqlx::query_as(
+            "SELECT u.username, i.state, i.login IS NOT NULL, i.sealed_secret IS NOT NULL, \
+                    i.key_erased, i.finished_at IS NOT NULL \
+             FROM library_imports i JOIN users u ON u.id = i.user_id ORDER BY 1, 2",
+        )
+        .fetch_all(app.db())
+        .await
+        .unwrap();
+        let row = |name: &str, state: &str, key: bool| {
+            (name.to_owned(), state.to_owned(), key, key, !key, true)
+        };
+        assert_eq!(
+            imports,
+            [
+                row("admin", "done", true),
+                row("someone", "done", false),
+                row("someone", "stopped", false),
+            ]
+        );
 
         // /info tells apps before they sign in.
         let info = app
