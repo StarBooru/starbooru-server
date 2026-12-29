@@ -223,7 +223,7 @@ async fn sample_percent(state: &AppState) -> AppResult<Option<f32>> {
 
 fn sample_share(rows: f32) -> Option<f32> {
     // `reltuples` is -1 before the first `ANALYZE`.
-    (rows > RANDOM_SAMPLE * 4.0).then(|| RANDOM_SAMPLE / rows * 100.0)
+    (rows > RANDOM_SAMPLE * 4.0).then_some(RANDOM_SAMPLE / rows * 100.0)
 }
 
 /// Midnight UTC on 1 January of `now`'s year.
