@@ -23,8 +23,8 @@ RUN mkdir -p /out/ai \
 
 # The web app, a release of starbooru-web pinned by version and hash, checked against
 # its SHA256SUMS too, and compressed once here rather than on every request.
-ARG WEB_VERSION=0.31.0
-ARG WEB_SHA256=54aec33f1c977b5cd6beeac145a2d1b579a4f4e70a56f8c4b8c1be72add4a5d3
+ARG WEB_VERSION=0.32.0
+ARG WEB_SHA256=de42313dbf9a2d7cd77cdb812e287ad6dc0f27745bcc01baeae18fc0835b6199
 RUN set -eux; \
     base="https://github.com/StarBooru/starbooru-web/releases/download/v$WEB_VERSION"; \
     file="starbooru-web-$WEB_VERSION.tar.gz"; \
