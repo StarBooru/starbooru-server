@@ -36,7 +36,7 @@ The server writes `pg_dump` archives (custom format) of the database to `STARBOO
 
 Admins download and delete backups on the same page and change the schedule there. Archives hold every account's password hash, so only admins signed in to the app can reach them (API keys can't).
 
-A backup taken while a library import is waiting or running also holds the key to the other site, as it's kept until the import ends.
+The keys to other sites, of saved accounts and of library imports, are in it encrypted. They open only with the same `STARBOORU_SECRET`. A backup made by an older version while a library import was waiting or running holds that import's key in plain text.
 
 A backup holds the database only. The media files are immutable and named by their hash, so copying the data folder (or the `media` volume) is all they need. That includes the crops of faces (`face/`); if they are missing after a restore, the server makes them again from the originals at its next start.
 
@@ -97,7 +97,7 @@ Admins can change the name, open registration, the recycle-bin days, the score k
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATABASE_URL` | required | PostgreSQL URL (the compose file builds it from `POSTGRES_PASSWORD`). The migrations add the `pg_trgm` extension. That needs PostgreSQL 13 or newer, where the database's owner can add it, or a superuser on anything older. The bundled container is fine. |
-| `STARBOORU_SECRET` | required | At least 32 characters; signs media URLs and encrypts the keys of saved accounts on other boorus. Changing it invalidates existing media links, which clients refresh on reload, and makes those saved accounts unusable until they are entered again. Keep it with your backups: a restored database needs the same one to open them. |
+| `STARBOORU_SECRET` | required | At least 32 characters; signs media URLs and encrypts the keys of saved accounts on other boorus and of library imports. Changing it invalidates existing media links, which clients refresh on reload, and makes those keys unusable until they are entered again. Keep it with your backups: a restored database needs the same one to open them. |
 | `STARBOORU_NAME` | `StarBooru` | Instance name shown at sign-in |
 | `STARBOORU_ALLOW_REGISTRATION` | `false` | Allow sign-ups after the first (admin) account |
 | `STARBOORU_MODE` | `private` | The mode of a new server, `private` or `public` (see [Private or public](#private-or-public)). Stored on the first start, then changed only in Administration. |

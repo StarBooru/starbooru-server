@@ -73,8 +73,9 @@ pub use forum::{
 pub use home::{Home, HomeError, HomePost, HomeSettings};
 pub use keys::clean_api_key;
 pub use library::{
-    LibraryCheck, LibraryError, LibraryFailure, LibraryImport, LibraryPhase, LibraryRetry,
-    LibrarySite, LibrarySource, LibraryState, MAX_ACTIVE_LIBRARY_IMPORTS, clean_credentials,
+    LibraryCheck, LibraryError, LibraryFailure, LibraryImport, LibraryKey, LibraryPhase,
+    LibraryRetry, LibrarySite, LibrarySource, LibraryState, MAX_ACTIVE_LIBRARY_IMPORTS,
+    clean_credentials,
 };
 pub use local_ai::{Gpu, GpuKind, Hardware};
 pub use media::{FORMATS, SIZE_BYTES, SNIFF_BYTES, detect_mime, is_media, picture_size};

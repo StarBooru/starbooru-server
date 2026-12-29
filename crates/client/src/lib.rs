@@ -894,8 +894,8 @@ impl Client {
         Self::send(self.request(Method::POST, &path)?).await
     }
 
-    /// Reads the site again, downloading what's missing or failed. An import
-    /// doesn't keep its key once it ends, so the key comes along again.
+    /// Reads the site again, downloading what's missing or failed. An empty
+    /// `account` uses the saved one; another takes its place.
     pub async fn retry_library_import(
         &self,
         id: i64,

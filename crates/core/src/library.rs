@@ -226,6 +226,20 @@ impl LibraryPhase {
     }
 }
 
+/// What the server has of the account an import reads its site with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryKey {
+    /// Saved: importing again uses it.
+    Saved,
+    /// None was given: it reads what guests can see.
+    Guest,
+    /// Not there any more, so importing again has to ask. Older servers erased
+    /// every key and don't send this field, so it's the default.
+    #[default]
+    Lost,
+}
+
 /// An import of a whole library. Credentials are never sent back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibraryImport {
@@ -251,6 +265,8 @@ pub struct LibraryImport {
     pub created_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub key: LibraryKey,
 }
 
 impl LibraryImport {
@@ -270,8 +286,8 @@ impl LibraryImport {
     }
 }
 
-/// `POST /library-imports/{id}/retry`: credentials aren't kept once an import
-/// ends, so going on asks for them again.
+/// `POST /library-imports/{id}/retry`: empty to use the saved account, or a new
+/// one to save in its place.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibraryRetry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -371,6 +387,27 @@ mod tests {
     }
 
     #[test]
+    fn an_older_servers_import_has_no_key_to_use() {
+        let mut json = serde_json::json!({
+            "id": 1, "source": "stash", "base": "http://x", "state": "done",
+            "phase": "groups", "total": null, "imported": 0, "merged": 0,
+            "failed": 0, "rules": 0, "created_at": "2026-12-27T10:00:00Z"
+        });
+        let import: LibraryImport = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(import.key, LibraryKey::Lost);
+        for (name, key) in [
+            ("saved", LibraryKey::Saved),
+            ("guest", LibraryKey::Guest),
+            ("lost", LibraryKey::Lost),
+        ] {
+            json["key"] = name.into();
+            let import: LibraryImport = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(import.key, key);
+            assert_eq!(serde_json::to_value(import).unwrap()["key"], name);
+        }
+    }
+
+    #[test]
     fn progress_counts_every_post_handled() {
         let import = LibraryImport {
             id: 1,
@@ -387,6 +424,7 @@ mod tests {
             error: None,
             created_at: Utc::now(),
             finished_at: None,
+            key: LibraryKey::Guest,
         };
         assert_eq!(import.handled(), 5);
         assert_eq!(import.fraction(), Some(0.5));

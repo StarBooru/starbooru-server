@@ -15,8 +15,9 @@ use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use sqlx::{AssertSqlSafe, FromRow};
 use starbooru_core::{
-    LibraryCheck, LibraryFailure, LibraryImport, LibraryPhase, LibraryRetry, LibrarySite,
-    LibrarySource, LibraryState, MAX_ACTIVE_LIBRARY_IMPORTS, Rating, Role, clean_credentials,
+    LibraryCheck, LibraryFailure, LibraryImport, LibraryKey, LibraryPhase, LibraryRetry,
+    LibrarySite, LibrarySource, LibraryState, MAX_ACTIVE_LIBRARY_IMPORTS, Rating, Role,
+    clean_credentials,
 };
 use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
@@ -56,7 +57,7 @@ const MAX_FAILURES_LISTED: i64 = 500;
 const MAX_LISTED: i64 = 50;
 
 const COLUMNS: &str = "id, source, base, state, phase, total, imported, merged, failed, rules, \
-                       note, error, created_at, finished_at";
+                       note, error, created_at, finished_at, sealed_secret, key_erased";
 
 #[derive(FromRow)]
 struct Row {
@@ -74,16 +75,27 @@ struct Row {
     error: Option<String>,
     created_at: DateTime<Utc>,
     finished_at: Option<DateTime<Utc>>,
+    sealed_secret: Option<Vec<u8>>,
+    key_erased: bool,
 }
 
 fn count(n: i64) -> u64 {
     u64::try_from(n).unwrap_or(0)
 }
 
-impl TryFrom<Row> for LibraryImport {
-    type Error = AppError;
-
-    fn try_from(r: Row) -> AppResult<Self> {
+impl Row {
+    /// `user_id`'s import as the API tells it: whether its key is saved, never
+    /// the key.
+    fn shown(self, state: &AppState, user_id: i64) -> AppResult<LibraryImport> {
+        let r = self;
+        let key = match &r.sealed_secret {
+            Some(sealed) if state.vault.open(user_id, &r.base, sealed).is_some() => {
+                LibraryKey::Saved
+            }
+            Some(_) => LibraryKey::Lost,
+            None if r.key_erased => LibraryKey::Lost,
+            None => LibraryKey::Guest,
+        };
         Ok(LibraryImport {
             id: r.id,
             source: LibrarySource::parse(&r.source)
@@ -100,6 +112,7 @@ impl TryFrom<Row> for LibraryImport {
             error: r.error,
             created_at: r.created_at,
             finished_at: r.finished_at,
+            key,
         })
     }
 }
@@ -114,6 +127,19 @@ fn site_of(
     Site::new(source, base, login, secret).ok_or_else(|| {
         AppError::BadRequest("that address or key has characters that can't be sent".into())
     })
+}
+
+/// An import's key as the database holds it: encrypted, for this account and
+/// site only.
+fn seal(
+    state: &AppState,
+    user_id: i64,
+    base: &str,
+    secret: Option<&str>,
+) -> AppResult<Option<Vec<u8>>> {
+    secret
+        .map(|secret| state.vault.seal(user_id, base, secret))
+        .transpose()
 }
 
 /// The client for what this account may reach: an administrator may read a site
@@ -289,23 +315,24 @@ pub async fn create(
         .clean()
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
     site_of(req.source, &req.base, req.login.clone(), req.secret.clone())?;
+    let sealed = seal(&state, user.id, &req.base, req.secret.as_deref())?;
     let mut tx = state.db.begin().await?;
     check_room(&mut tx, user.id).await?;
     let row: Row = sqlx::query_as(AssertSqlSafe(format!(
-        "INSERT INTO library_imports (user_id, source, base, login, secret, unrated) \
+        "INSERT INTO library_imports (user_id, source, base, login, sealed_secret, unrated) \
          VALUES ($1, $2, $3, $4, $5, $6) RETURNING {COLUMNS}"
     )))
     .bind(user.id)
     .bind(req.source.as_str())
     .bind(&req.base)
     .bind(&req.login)
-    .bind(&req.secret)
+    .bind(sealed)
     .bind(req.unrated.to_db())
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
     state.library_imports.notify_one();
-    Ok((StatusCode::CREATED, Json(row.try_into()?)))
+    Ok((StatusCode::CREATED, Json(row.shown(&state, user.id)?)))
 }
 
 /// `GET /library-imports`: this account's, newest first.
@@ -320,7 +347,10 @@ pub async fn list(
     .bind(MAX_LISTED)
     .fetch_all(&state.db)
     .await?;
-    let imports: AppResult<Vec<LibraryImport>> = rows.into_iter().map(TryInto::try_into).collect();
+    let imports: AppResult<Vec<LibraryImport>> = rows
+        .into_iter()
+        .map(|row| row.shown(&state, user.id))
+        .collect();
     Ok(Json(imports?))
 }
 
@@ -333,7 +363,7 @@ async fn owned(state: &AppState, user_id: i64, id: i64) -> AppResult<LibraryImpo
     .fetch_optional(&state.db)
     .await?
     .ok_or(AppError::NotFound)?;
-    row.try_into()
+    row.shown(state, user_id)
 }
 
 /// `POST /library-imports/{id}/stop`: what came across stays.
@@ -344,8 +374,8 @@ pub async fn stop(
 ) -> AppResult<Json<LibraryImport>> {
     owned(&state, user.id, id).await?;
     sqlx::query(
-        "UPDATE library_imports SET state = 'stopped', login = NULL, secret = NULL, \
-         finished_at = now() WHERE id = $1 AND state IN ('queued', 'running')",
+        "UPDATE library_imports SET state = 'stopped', finished_at = now() \
+         WHERE id = $1 AND state IN ('queued', 'running')",
     )
     .bind(id)
     .execute(&state.db)
@@ -354,7 +384,8 @@ pub async fn stop(
 }
 
 /// `POST /library-imports/{id}/retry`: walks the site again, skipping what already
-/// came across, so it tries the failed posts and finds any new ones.
+/// came across, so it tries the failed posts and finds any new ones. Without an
+/// account in the request it uses the saved one.
 pub async fn retry(
     State(state): State<AppState>,
     user: AuthUser,
@@ -373,6 +404,8 @@ pub async fn retry(
     let (login, secret) = clean_credentials(import.source, req.login, req.secret)
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
     site_of(import.source, &import.base, login.clone(), secret.clone())?;
+    let sealed = seal(&state, user.id, &import.base, secret.as_deref())?;
+    let keep = sealed.is_none() && import.key == LibraryKey::Saved;
     let mut tx = state.db.begin().await?;
     check_room(&mut tx, user.id).await?;
     sqlx::query("DELETE FROM library_import_items WHERE import_id = $1 AND error IS NOT NULL")
@@ -380,14 +413,17 @@ pub async fn retry(
         .execute(&mut *tx)
         .await?;
     let requeued = sqlx::query(
-        "UPDATE library_imports SET state = 'queued', login = $2, secret = $3, \
+        "UPDATE library_imports SET state = 'queued', key_erased = false, \
+         login = CASE WHEN $4 THEN login ELSE $2 END, \
+         sealed_secret = CASE WHEN $4 THEN sealed_secret ELSE $3 END, \
          phase = CASE WHEN phase = 'rules' THEN 'rules' ELSE 'posts' END, position = '', \
          failed = 0, note = NULL, error = NULL, finished_at = NULL \
          WHERE id = $1 AND state NOT IN ('queued', 'running')",
     )
     .bind(id)
     .bind(&login)
-    .bind(&secret)
+    .bind(sealed)
+    .bind(keep)
     .execute(&mut *tx)
     .await?
     .rows_affected();
@@ -447,8 +483,31 @@ pub async fn failures(
     ))
 }
 
+/// Encrypts the keys an older version left in plain text, on the imports
+/// that were waiting or running when the server was updated.
+async fn seal_plain_keys(state: &AppState) -> AppResult<()> {
+    let plain: Vec<(i64, i64, String, String)> = sqlx::query_as(
+        "SELECT id, user_id, base, secret FROM library_imports WHERE secret IS NOT NULL",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    for (id, user_id, base, secret) in plain {
+        let sealed = state.vault.seal(user_id, &base, &secret)?;
+        sqlx::query("UPDATE library_imports SET sealed_secret = $2, secret = NULL WHERE id = $1")
+            .bind(id)
+            .bind(sealed)
+            .execute(&state.db)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Runs for the life of the server. Imports left running by a restart go on.
 pub async fn run_library_imports(state: AppState) {
+    while let Err(e) = seal_plain_keys(&state).await {
+        warn!("cannot encrypt the keys of library imports: {e}");
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
     if state.fetcher.is_none() {
         return;
     }
@@ -484,7 +543,7 @@ struct Job {
     source: String,
     base: String,
     login: Option<String>,
-    secret: Option<String>,
+    sealed_secret: Option<Vec<u8>>,
     unrated: i16,
     phase: String,
     position: String,
@@ -504,7 +563,8 @@ async fn run_next(state: &AppState) -> AppResult<bool> {
         "UPDATE library_imports SET state = 'running' WHERE id = ( \
              SELECT id FROM library_imports WHERE state = 'queued' ORDER BY id LIMIT 1 \
              FOR UPDATE SKIP LOCKED \
-         ) RETURNING id, user_id, source, base, login, secret, unrated, phase, position, total",
+         ) RETURNING id, user_id, source, base, login, sealed_secret, unrated, phase, position, \
+                   total",
     )
     .fetch_optional(&state.db)
     .await?;
@@ -522,8 +582,8 @@ async fn run_next(state: &AppState) -> AppResult<bool> {
         End::Failed(message) => ("failed", Some(message)),
     };
     sqlx::query(
-        "UPDATE library_imports SET state = $2, error = $3, login = NULL, secret = NULL, \
-         finished_at = now() WHERE id = $1 AND state = 'running'",
+        "UPDATE library_imports SET state = $2, error = $3, finished_at = now() \
+         WHERE id = $1 AND state = 'running'",
     )
     .bind(id)
     .bind(new_state)
@@ -604,7 +664,18 @@ fn page_print(scope: &str, body: &[u8]) -> u64 {
 async fn walk(state: &AppState, job: Job) -> AppResult<End> {
     let source = LibrarySource::parse(&job.source)
         .ok_or_else(|| AppError::internal("unknown library source in the database"))?;
-    let Some(site) = Site::new(source, &job.base, job.login.clone(), job.secret.clone()) else {
+    let secret = match &job.sealed_secret {
+        None => None,
+        Some(sealed) => match state.vault.open(job.user_id, &job.base, sealed) {
+            Some(secret) => Some(secret),
+            None => {
+                return Ok(End::Failed(
+                    "the saved key can't be read any more: enter it again".to_owned(),
+                ));
+            }
+        },
+    };
+    let Some(site) = Site::new(source, &job.base, job.login.clone(), secret) else {
         return Ok(End::Failed(
             "that address or key has characters that can't be sent".to_owned(),
         ));
@@ -1226,7 +1297,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stop_clears_the_account_and_retry_goes_on_from_what_failed() {
+    async fn stop_keeps_the_key_sealed_and_retry_goes_on_from_what_failed() {
         let Some(app) = app().await else { return };
         let token = app.register("admin").await;
         let fake = Fake::default();
@@ -1238,16 +1309,16 @@ mod tests {
         site["source"] = json!("stash");
         site["secret"] = json!("hunter2");
         let stopped = start(&app, &token, site).await;
-        let secret: Option<String> =
-            sqlx::query_scalar("SELECT secret FROM library_imports WHERE id = $1")
+        let (plain, sealed): (Option<String>, Vec<u8>) =
+            sqlx::query_as("SELECT secret, sealed_secret FROM library_imports WHERE id = $1")
                 .bind(stopped)
                 .fetch_one(app.db())
                 .await
                 .unwrap();
-        assert_eq!(
-            secret.as_deref(),
-            Some("hunter2"),
-            "kept to survive a restart"
+        assert_eq!(plain, None);
+        assert!(
+            !sealed.windows(7).any(|w| w == b"hunter2"),
+            "encrypted before it's stored"
         );
         let listed = app.get("/api/v1/library-imports", &token).await;
         assert!(
@@ -1263,13 +1334,12 @@ mod tests {
             )
             .await;
         assert_eq!(r.status, StatusCode::OK);
-        let row: (String, Option<String>) =
-            sqlx::query_as("SELECT state, secret FROM library_imports WHERE id = $1")
-                .bind(stopped)
-                .fetch_one(app.db())
-                .await
-                .unwrap();
-        assert_eq!(row, ("stopped".to_owned(), None));
+        assert!(!r.json().to_string().contains("hunter2"));
+        let import: LibraryImport = serde_json::from_value(r.json()).unwrap();
+        assert_eq!(
+            (import.state, import.key),
+            (LibraryState::Stopped, LibraryKey::Saved)
+        );
 
         let id = start(&app, &token, lan(&base)).await;
         drain(&app).await;
@@ -1525,13 +1595,151 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(aliased, 0, "an existing tag isn't merged away");
-        let creds: (Option<String>, Option<String>) =
-            sqlx::query_as("SELECT login, secret FROM library_imports WHERE id = $1")
-                .bind(id)
-                .fetch_one(app.db())
-                .await
-                .unwrap();
-        assert_eq!(creds, (None, None), "gone once it ends");
+        assert_eq!(import.key, LibraryKey::Saved, "for importing again");
+        app.finish().await;
+    }
+
+    /// A Danbooru without posts, and the account of each request for them.
+    async fn watched_danbooru() -> (String, Arc<Mutex<Vec<String>>>) {
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = seen.clone();
+        let posts = move |headers: HeaderMap| {
+            let log = log.clone();
+            async move {
+                let auth = headers.get("authorization").and_then(|a| a.to_str().ok());
+                log.lock().unwrap().push(auth.unwrap_or("guest").to_owned());
+                Json(json!([]))
+            }
+        };
+        let empty = || async { Json(json!([])) };
+        let router = Router::new()
+            .route("/posts.json", get(posts))
+            .route("/tag_aliases.json", get(empty))
+            .route("/tag_implications.json", get(empty))
+            .route("/pools.json", get(empty));
+        (serve(router).await, seen)
+    }
+
+    /// Imports again with `body`, runs it, and says who the site saw.
+    async fn again(
+        app: &testing::TestApp,
+        token: &str,
+        id: i64,
+        body: Value,
+        seen: &Mutex<Vec<String>>,
+    ) -> Vec<String> {
+        seen.lock().unwrap().clear();
+        let path = format!("/api/v1/library-imports/{id}/retry");
+        let r = app.call(Method::POST, &path, Some(token), Some(body)).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+        drain(app).await;
+        let mut seen = seen.lock().unwrap().clone();
+        seen.dedup();
+        seen
+    }
+
+    const ME: &str = "Basic bWU6a2V5";
+    const NEW: &str = "Basic bWU6bmV3";
+
+    #[tokio::test]
+    async fn importing_again_uses_the_saved_key_until_another_takes_its_place() {
+        let Some(app) = app().await else { return };
+        let token = app.register("admin").await;
+        let (base, seen) = watched_danbooru().await;
+        let site = json!({"source": "danbooru", "base": base, "login": "me", "secret": "key"});
+        let id = start(&app, &token, site).await;
+        drain(&app).await;
+
+        assert_eq!(again(&app, &token, id, json!({}), &seen).await, [ME]);
+        let blank = json!({"login": " ", "secret": ""});
+        assert_eq!(again(&app, &token, id, blank, &seen).await, [ME]);
+        let new = json!({"login": "me", "secret": "new"});
+        assert_eq!(again(&app, &token, id, new, &seen).await, [NEW]);
+        assert_eq!(again(&app, &token, id, json!({}), &seen).await, [NEW]);
+
+        // Half an account is a mistake, and changes nothing.
+        let r = app
+            .call(
+                Method::POST,
+                &format!("/api/v1/library-imports/{id}/retry"),
+                Some(&token),
+                Some(json!({"secret": "alone"})),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+        assert_eq!(again(&app, &token, id, json!({}), &seen).await, [NEW]);
+
+        // One started without an account stays without, until it's given one.
+        let id = start(&app, &token, json!({"source": "danbooru", "base": base})).await;
+        drain(&app).await;
+        assert_eq!(import_of(&app, &token, id).await.key, LibraryKey::Guest);
+        assert_eq!(again(&app, &token, id, json!({}), &seen).await, ["guest"]);
+        let account = json!({"login": "me", "secret": "key"});
+        assert_eq!(again(&app, &token, id, account, &seen).await, [ME]);
+        assert_eq!(import_of(&app, &token, id).await.key, LibraryKey::Saved);
+        app.finish().await;
+    }
+
+    #[tokio::test]
+    async fn a_key_that_no_longer_opens_is_asked_for() {
+        let Some(app) = app().await else { return };
+        let token = app.register("admin").await;
+        let (base, seen) = watched_danbooru().await;
+        let site = json!({"source": "danbooru", "base": base, "login": "me", "secret": "key"});
+        let id = start(&app, &token, site).await;
+        // As after STARBOORU_SECRET changed.
+        let elsewhere =
+            crate::remote::accounts::Vault::new(b"another-secret-another-secret-another");
+        sqlx::query("UPDATE library_imports SET sealed_secret = $1")
+            .bind(elsewhere.seal(1, &base, "key").unwrap())
+            .execute(app.db())
+            .await
+            .unwrap();
+        drain(&app).await;
+        let import = import_of(&app, &token, id).await;
+        assert_eq!(
+            (import.state, import.key),
+            (LibraryState::Failed, LibraryKey::Lost)
+        );
+        assert!(import.error.unwrap().contains("enter it again"));
+        assert!(seen.lock().unwrap().is_empty(), "the site isn't asked");
+
+        let account = json!({"login": "me", "secret": "key"});
+        assert_eq!(again(&app, &token, id, account, &seen).await, [ME]);
+        assert_eq!(import_of(&app, &token, id).await.key, LibraryKey::Saved);
+
+        // An import whose key an older version erased, read as a guest.
+        sqlx::query("UPDATE library_imports SET sealed_secret = NULL, key_erased = true")
+            .execute(app.db())
+            .await
+            .unwrap();
+        assert_eq!(import_of(&app, &token, id).await.key, LibraryKey::Lost);
+        assert_eq!(again(&app, &token, id, json!({}), &seen).await, ["guest"]);
+        assert_eq!(import_of(&app, &token, id).await.key, LibraryKey::Guest);
+        app.finish().await;
+    }
+
+    #[tokio::test]
+    async fn a_key_an_older_version_left_in_plain_text_is_sealed() {
+        let Some(app) = app().await else { return };
+        let token = app.register("admin").await;
+        let (base, seen) = watched_danbooru().await;
+        let site = json!({"source": "danbooru", "base": base, "login": "me", "secret": "key"});
+        let id = start(&app, &token, site).await;
+        sqlx::query("UPDATE library_imports SET secret = 'key', sealed_secret = NULL")
+            .execute(app.db())
+            .await
+            .unwrap();
+        seal_plain_keys(&app.state).await.unwrap();
+        let plain: Option<String> = sqlx::query_scalar("SELECT secret FROM library_imports")
+            .fetch_one(app.db())
+            .await
+            .unwrap();
+        assert_eq!(plain, None);
+        drain(&app).await;
+        assert_eq!(import_of(&app, &token, id).await.key, LibraryKey::Saved);
+        assert!(!seen.lock().unwrap().is_empty());
+        assert!(seen.lock().unwrap().iter().all(|auth| auth == ME));
         app.finish().await;
     }
 
