@@ -6,6 +6,7 @@
 //! with a session list, make, download or remove them. Downloads use
 //! short-lived signed links, like media, so a browser can save them.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -33,6 +34,8 @@ const STAMP: &str = "%Y%m%d-%H%M%S";
 const LINK_SECS: i64 = 3600;
 /// A dump that takes longer is stopped.
 const DUMP_TIMEOUT: Duration = Duration::from_secs(4 * 3600);
+/// Reading one table of an archive takes milliseconds.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 /// Kept from `pg_dump`'s error output for the log.
 const MAX_ERROR_CHARS: usize = 500;
 
@@ -42,6 +45,8 @@ pub struct Backups {
     running: Mutex<()>,
     /// `pg_dump` answered `--version`.
     available: OnceCell<bool>,
+    /// Whether each archive read so far holds a key in plain text, by name.
+    plain_keys: Mutex<HashMap<String, bool>>,
 }
 
 impl Backups {
@@ -52,6 +57,7 @@ impl Backups {
             key,
             running: Mutex::new(()),
             available: OnceCell::new(),
+            plain_keys: Mutex::default(),
         }
     }
 
@@ -167,6 +173,7 @@ pub async fn list(state: &AppState) -> AppResult<Vec<Backup>> {
             bytes: meta.len(),
             created_at,
             automatic,
+            plain_key: false,
         });
     }
     found.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(b.name.cmp(&a.name)));
@@ -252,14 +259,108 @@ pub async fn create(state: &AppState, automatic: bool) -> AppResult<Backup> {
         bytes,
         created_at,
         automatic,
+        plain_key: false,
     })
+}
+
+/// Marks the `items` that hold the key of a library import in plain text, as
+/// versions before 0.8.0 kept it while the import was going. An archive is
+/// read once, as it doesn't change.
+pub async fn mark_plain_keys(state: &AppState, items: &mut [Backup]) {
+    let tool = pg_restore(state.config.pg_dump.as_deref());
+    let mut known = state.backups.plain_keys.lock().await;
+    for item in items {
+        if let Some(found) = known.get(&item.name) {
+            item.plain_key = *found;
+            continue;
+        }
+        let Some(path) = path_for(state, &item.name) else {
+            continue;
+        };
+        item.plain_key = match holds_plain_key(&tool, &path).await {
+            Ok(found) => found,
+            Err(reason) => {
+                warn!("backup {} wasn't checked for keys: {reason}", item.name);
+                false
+            }
+        };
+        if item.plain_key {
+            warn!(
+                "backup {} holds the key of a library import in plain text: delete it, or \
+                 replace that key on its site",
+                item.name
+            );
+        }
+        known.insert(item.name.clone(), item.plain_key);
+    }
+}
+
+/// Checks the backups on disk at start, so the log names the ones to delete.
+pub async fn check_plain_keys(state: AppState) {
+    match list(&state).await {
+        Ok(mut items) => mark_plain_keys(&state, &mut items).await,
+        Err(e) => warn!("the backups weren't checked for keys: {e}"),
+    }
+}
+
+/// The `pg_restore` that comes with this `pg_dump`.
+fn pg_restore(pg_dump: Option<&Path>) -> PathBuf {
+    pg_dump
+        .and_then(|path| {
+            let name = path.file_name()?.to_str()?;
+            name.contains("pg_dump")
+                .then(|| path.with_file_name(name.replace("pg_dump", "pg_restore")))
+        })
+        .unwrap_or_else(|| "pg_restore".into())
+}
+
+async fn holds_plain_key(tool: &Path, archive: &Path) -> Result<bool, String> {
+    let mut cmd = Command::new(tool);
+    cmd.args(["--data-only", "--table=library_imports", "--file=-"])
+        .arg(archive)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(CHECK_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| "timed out".to_owned())?
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let text = String::from_utf8_lossy(&out.stderr);
+        return Err(text.trim().chars().take(MAX_ERROR_CHARS).collect());
+    }
+    Ok(has_plain_key(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// Whether a `COPY` of `library_imports` has a row with its `secret` set.
+fn has_plain_key(sql: &str) -> bool {
+    let mut column = None;
+    for line in sql.lines() {
+        if line.starts_with("COPY ") {
+            column = line
+                .split_once('(')
+                .and_then(|(_, rest)| rest.split_once(')'))
+                .and_then(|(names, _)| names.split(", ").position(|name| name == "secret"));
+        } else if line == "\\." {
+            column = None;
+        } else if let Some(at) = column
+            && line.split('\t').nth(at).is_some_and(|v| v != "\\N")
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Removes the backup `name`.
 pub async fn remove(state: &AppState, name: &str) -> AppResult<()> {
     let path = path_for(state, name).ok_or(AppError::NotFound)?;
     match tokio::fs::remove_file(&path).await {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            state.backups.plain_keys.lock().await.remove(name);
+            Ok(())
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(AppError::NotFound),
         Err(e) => Err(AppError::internal(e)),
     }
@@ -433,6 +534,41 @@ mod tests {
             split_password("host=db user=booru"),
             ("host=db user=booru".to_owned(), None)
         );
+    }
+
+    #[test]
+    fn finds_a_key_in_plain_text() {
+        let dump = |rows: &str| {
+            format!(
+                "--\nSET row_security = off;\n\n\
+                 COPY public.library_imports (id, base, login, secret, note) FROM stdin;\n\
+                 {rows}\\.\n\n-- secret\tsecret\tsecret\tsecret\n"
+            )
+        };
+        let none = "1\thttp://x\tme\t\\N\t\\N\n";
+        assert!(!has_plain_key(&dump("")));
+        assert!(!has_plain_key(&dump(none)));
+        assert!(has_plain_key(&dump(&format!(
+            "{none}2\thttp://y\t\\N\tk3y\t\\N\n"
+        ))));
+        // A backup from before there were library imports.
+        assert!(!has_plain_key("--\nSET row_security = off;\n"));
+        assert!(!has_plain_key(
+            "COPY public.library_imports (id, sealed_secret) FROM stdin;\n1\t\\\\x00\n\\.\n"
+        ));
+    }
+
+    #[test]
+    fn pg_restore_sits_beside_pg_dump() {
+        for (dump, restore) in [
+            (None, "pg_restore"),
+            (Some("pg_dump"), "pg_restore"),
+            (Some("/usr/lib/pg/17/pg_dump"), "/usr/lib/pg/17/pg_restore"),
+            (Some("/opt/pg_dump.exe"), "/opt/pg_restore.exe"),
+            (Some("/opt/my-backup"), "pg_restore"),
+        ] {
+            assert_eq!(pg_restore(dump.map(Path::new)), Path::new(restore));
+        }
     }
 
     #[test]

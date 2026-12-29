@@ -36,7 +36,7 @@ The server writes `pg_dump` archives (custom format) of the database to `STARBOO
 
 Admins download and delete backups on the same page and change the schedule there. Archives hold every account's password hash, so only admins signed in to the app can reach them (API keys can't).
 
-The keys to other sites, of saved accounts and of library imports, are in it encrypted. They open only with the same `STARBOORU_SECRET`. A backup made by an older version while a library import was waiting or running holds that import's key in plain text.
+The keys to other sites, of saved accounts and of library imports, are in it encrypted. They open only with the same `STARBOORU_SECRET`. A backup made by a version before 0.8.0 while a library import was waiting or running holds that import's key in plain text. The server looks for these when it starts, names them in its log, and marks them in Administration › Backups. Delete them and any copies, or replace the key on the site it is for.
 
 A backup holds the database only. The media files are immutable and named by their hash, so copying the data folder (or the `media` volume) is all they need. That includes the crops of faces (`face/`); if they are missing after a restore, the server makes them again from the originals at its next start.
 

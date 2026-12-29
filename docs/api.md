@@ -133,7 +133,7 @@ Database backups (`pg_dump` archives, custom format). They hold every account's 
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/admin/backups` | | `Backups {available, running, schedule, items}`. `available` is false when `pg_dump` is missing or turned off. `schedule` is `BackupSchedule {every_days, keep}`. `items` is `Backup[] {name, bytes, created_at, automatic, url}`, newest first; `automatic` marks the schedule's backups. |
+| GET | `/admin/backups` | | `Backups {available, running, schedule, items}`. `available` is false when `pg_dump` is missing or turned off. `schedule` is `BackupSchedule {every_days, keep}`. `items` is `Backup[] {name, bytes, created_at, automatic, url, plain_key?}`, newest first; `automatic` marks the schedule's backups, and `plain_key` those that hold the key of a library import in plain text, which a server before 0.8.0 made while the import was waiting or running. |
 | POST | `/admin/backups` | | The new `Backup`, once written (this can take a while). 403 when backups are unavailable, 409 `backup_running` while another one is being made. |
 | PUT | `/admin/backups/schedule` | `BackupSchedule` | The saved schedule. `every_days` is 0–365 (0 turns automatic backups off); `keep` is 1–100. Each starts from its variable (`STARBOORU_BACKUP_DAYS`, `STARBOORU_BACKUP_KEEP`). Automatic backups beyond `keep` are removed at once; ones made by hand stay. |
 | DELETE | `/admin/backups/{name}` | | 204; 404 for an unknown name. |

@@ -128,6 +128,7 @@ async fn run() -> Result<bool, StartupError> {
     tokio::spawn(routes::auto_purge(state.clone()));
     tokio::spawn(uploads::sweep(state.clone()));
     tokio::spawn(backup::auto_backup(state.clone()));
+    tokio::spawn(backup::check_plain_keys(state.clone()));
     tokio::spawn(routes::run_imports(state.clone()));
     tokio::spawn(routes::run_library_imports(state.clone()));
     tokio::spawn(local_ai::run(state.clone()));

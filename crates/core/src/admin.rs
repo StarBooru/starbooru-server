@@ -322,6 +322,10 @@ pub struct Backup {
     pub automatic: bool,
     /// A short-lived signed download link (relative to the server).
     pub url: String,
+    /// It holds the key of a library import in plain text: a server before
+    /// 0.8.0 made it while the import was waiting or running.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plain_key: bool,
 }
 
 #[cfg(test)]

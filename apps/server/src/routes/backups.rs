@@ -22,11 +22,13 @@ use crate::state::AppState;
 /// `GET /admin/backups`.
 pub async fn list(State(state): State<AppState>, user: AuthUser) -> AppResult<Json<Backups>> {
     require_admin_session(&user)?;
+    let mut items = backup::list(&state).await?;
+    backup::mark_plain_keys(&state, &mut items).await;
     Ok(Json(Backups {
         available: backup::available(&state).await,
         running: state.backups.is_running(),
         schedule: settings::backup_schedule(&state).await?,
-        items: backup::list(&state).await?,
+        items,
     }))
 }
 
@@ -134,6 +136,52 @@ mod tests {
             .call(Method::POST, "/api/v1/admin/backups", Some(&admin), None)
             .await;
         assert_eq!(r.status, 403);
+        app.finish().await;
+    }
+
+    #[tokio::test]
+    async fn a_backup_with_a_key_in_plain_text_is_marked() {
+        if !has_pg_dump() {
+            eprintln!("skipped: pg_dump is not installed");
+            return;
+        }
+        let Some(app) = testing::app_with(|c| c.pg_dump = Some("pg_dump".into())).await else {
+            return;
+        };
+        let admin = app.register("admin").await;
+        // An import as a version before 0.8.0 kept it while it was running.
+        sqlx::query(
+            "INSERT INTO library_imports (user_id, source, base, login, secret, unrated, state) \
+             VALUES (1, 'danbooru', 'https://danbooru.example', 'me', 'k3y', 2, 'running')",
+        )
+        .execute(app.db())
+        .await
+        .unwrap();
+        let back_up = || app.call(Method::POST, "/api/v1/admin/backups", Some(&admin), None);
+        let r = back_up().await;
+        assert_eq!(r.status, 200, "{:?}", r.json());
+        let old = "starbooru-20261227-100000.dump";
+        let dir = app.state.config.backup_dir.clone();
+        std::fs::rename(dir.join(r.json()["name"].as_str().unwrap()), dir.join(old)).unwrap();
+        // One from now, with the key encrypted, and a file that isn't one.
+        sqlx::query("UPDATE library_imports SET secret = NULL, sealed_secret = 'k3y'")
+            .execute(app.db())
+            .await
+            .unwrap();
+        assert_eq!(back_up().await.status, 200);
+        std::fs::write(dir.join("starbooru-20260101-000000.dump"), b"x").unwrap();
+
+        for _ in 0..2 {
+            let r = app.get("/api/v1/admin/backups", &admin).await;
+            let marked: Vec<bool> = r.json()["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|b| b["plain_key"] == true)
+                .collect();
+            assert_eq!(marked, [false, true, false]);
+            assert!(!r.json().to_string().contains("k3y"));
+        }
         app.finish().await;
     }
 
